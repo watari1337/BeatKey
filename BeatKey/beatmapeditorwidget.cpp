@@ -124,6 +124,15 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
             this, &BeatmapEditorWidget::updateAudioVolumes);
     connect(&SettingsManager::instance(), &SettingsManager::musicVolumeChanged,
             this, &BeatmapEditorWidget::updateAudioVolumes);
+    connect(&SettingsManager::instance(), &SettingsManager::audioOffsetChanged,
+            this, [this](int offsetMs) {
+                if (!isPlaybackActive() && m_mediaPlayer) {
+                    int targetAudioPos = qMax(0, static_cast<int>(std::round(m_currentChartTimeMs)) + offsetMs);
+                    m_clockBaseMs = targetAudioPos;
+                    m_lastMediaPos = targetAudioPos;
+                    m_mediaPlayer->setPosition(targetAudioPos);
+                }
+            });
     connect(m_mediaPlayer, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
         if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) {
             updateAudioVolumes();
@@ -152,14 +161,6 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
         m_timelineCanvas->update();
     });
 
-    connect(m_mediaPlayer, &QMediaPlayer::positionChanged, this, [this](qint64 pos) {
-        if (m_mediaPlayer->playbackState() != QMediaPlayer::PlayingState) {
-            int currentMs = static_cast<int>(pos);
-            m_timelineCanvas->setCurrentTime(currentMs);
-            updateTimeDisplay(currentMs);
-        }
-    });
-
     connect(m_mediaPlayer, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
         if (state == QMediaPlayer::PlayingState) {
             m_playBtn->setText(QStringLiteral("||"));
@@ -167,16 +168,20 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
             m_clockBaseMs = m_mediaPlayer->position();
             m_lastMediaPos = m_clockBaseMs;
             m_lastReportedPlaybackMs = static_cast<double>(m_clockBaseMs);
-            m_lastHitSoundCheckTimeMs = static_cast<double>(m_clockBaseMs);
+            m_lastAudioHitSoundMs = static_cast<double>(m_clockBaseMs);
+            m_lastHitSoundCheckTimeMs = static_cast<double>(m_clockBaseMs - SettingsManager::instance().audioOffsetMs());
             m_playbackTimer->start(1);
         } else {
-            m_playBtn->setText(QStringLiteral("▶"));
-            m_playbackTimer->stop();
-            m_audioClock.invalidate();
-            m_lastHitSoundCheckTimeMs = -1.0;
-            if (m_isTapRecording) {
-                // If stopped while recording, commit session
-                handleToggleTapRecord();
+            if (!m_isPreRoll) {
+                m_playBtn->setText(QStringLiteral("▶"));
+                m_playbackTimer->stop();
+                m_audioClock.invalidate();
+                m_lastHitSoundCheckTimeMs = -1.0;
+                m_lastAudioHitSoundMs = -1.0;
+                if (m_isTapRecording) {
+                    // If stopped while recording, commit session
+                    handleToggleTapRecord();
+                }
             }
         }
     });
@@ -1614,7 +1619,7 @@ void BeatmapEditorWidget::setMapDuration(int durationMs)
         m_mediaPlayer->setPlaybackRate(1.0);
     }
 
-    updateTimeDisplay(static_cast<int>(m_mediaPlayer->position()));
+    updateTimeDisplay(static_cast<int>(std::round(m_currentChartTimeMs)));
     updateStats();
     update();
 }
@@ -1790,8 +1795,14 @@ void BeatmapEditorWidget::loadBeatmap(const Beatmap &beatmap, const QString &aud
     m_undoStack.setClean();
 }
 
+bool BeatmapEditorWidget::isPlaybackActive() const
+{
+    return m_isPreRoll || (m_mediaPlayer && m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState);
+}
+
 void BeatmapEditorWidget::stopPlayback()
 {
+    m_isPreRoll = false;
     if (m_mediaPlayer) {
         m_mediaPlayer->stop();
         m_mediaPlayer->setPosition(0);
@@ -1801,7 +1812,9 @@ void BeatmapEditorWidget::stopPlayback()
     m_clockBaseMs = 0;
     m_lastMediaPos = -1;
     m_lastReportedPlaybackMs = 0.0;
+    m_currentChartTimeMs = 0.0;
     m_lastHitSoundCheckTimeMs = -1.0;
+    m_lastAudioHitSoundMs = -1.0;
     m_timelineCanvas->setCurrentTime(0);
     m_userScrolledAway = false;
     m_playheadInViewMs = 0;
@@ -1813,37 +1826,86 @@ void BeatmapEditorWidget::stopPlayback()
     updateTimeDisplay(0);
 }
 
+void BeatmapEditorWidget::startPlaybackFromCurrent()
+{
+    if (!m_mediaPlayer) return;
+
+    m_userScrolledAway = false;
+    m_playheadInViewMs = 0;
+
+    int chartStartMs = qBound(0, static_cast<int>(std::round(m_currentChartTimeMs)), m_totalDurationMs);
+    int offset = SettingsManager::instance().audioOffsetMs();
+    int targetAudioPos = chartStartMs + offset;
+
+    double w = m_timelineCanvas->width();
+    double pxPerMs = m_timelineCanvas->pixelsPerSecond() / 1000.0;
+    double playheadX = m_timelineCanvas->timeToX(chartStartMs);
+
+    // If red line is currently outside the normal viewing zone, bring it into view at 20% from left
+    if (w > 100 && pxPerMs > 0.0001 && (playheadX < 0.10 * w || playheadX > 0.85 * w)) {
+        int newScroll = qMax(0, chartStartMs - static_cast<int>((0.20 * w) / pxPerMs));
+        m_isAutoScrolling = true;
+        m_timelineCanvas->setScrollTime(newScroll);
+        m_isAutoScrolling = false;
+    }
+
+    m_mediaPlayer->setAudioOutput(m_audioOutput);
+    updateAudioVolumes();
+    m_lastHitSoundCheckTimeMs = static_cast<double>(chartStartMs);
+
+    if (chartStartMs == 0 && offset > 0) {
+        m_isPreRoll = false;
+        m_clockBaseMs = 0;
+        m_lastMediaPos = 0;
+        m_lastReportedPlaybackMs = 0.0;
+        m_lastAudioHitSoundMs = 0.0;
+        m_mediaPlayer->setPosition(0);
+        m_audioClock.restart();
+        m_mediaPlayer->play();
+    } else if (targetAudioPos >= 0) {
+        m_isPreRoll = false;
+        m_clockBaseMs = targetAudioPos;
+        m_lastMediaPos = targetAudioPos;
+        m_lastReportedPlaybackMs = static_cast<double>(targetAudioPos);
+        m_lastAudioHitSoundMs = static_cast<double>(targetAudioPos);
+        m_mediaPlayer->setPosition(targetAudioPos);
+        m_audioClock.restart();
+        m_mediaPlayer->play();
+    } else {
+        m_isPreRoll = true;
+        m_preRollBaseChartMs = static_cast<double>(chartStartMs);
+        m_lastAudioHitSoundMs = 0.0;
+        m_mediaPlayer->setPosition(0);
+        m_audioClock.restart();
+        m_playBtn->setText(QStringLiteral("||"));
+        m_playbackTimer->start(1);
+    }
+}
+
+void BeatmapEditorWidget::pausePlayback()
+{
+    if (m_isPreRoll) {
+        m_isPreRoll = false;
+        m_playbackTimer->stop();
+        m_audioClock.invalidate();
+        m_playBtn->setText(QStringLiteral("▶"));
+        m_lastHitSoundCheckTimeMs = -1.0;
+        m_lastAudioHitSoundMs = -1.0;
+        if (m_isTapRecording) {
+            handleToggleTapRecord();
+        }
+    } else if (m_mediaPlayer && m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) {
+        m_mediaPlayer->pause();
+    }
+}
+
 void BeatmapEditorWidget::handlePlayPauseToggle()
 {
     AudioManager::instance().playClickSound();
-    if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) {
-        m_mediaPlayer->pause();
+    if (isPlaybackActive()) {
+        pausePlayback();
     } else {
-        m_userScrolledAway = false;
-        m_playheadInViewMs = 0;
-        int currentMs = static_cast<int>(m_mediaPlayer->position());
-        m_clockBaseMs = currentMs;
-        m_lastMediaPos = currentMs;
-        m_lastReportedPlaybackMs = static_cast<double>(currentMs);
-        m_lastHitSoundCheckTimeMs = static_cast<double>(currentMs);
-        if (m_audioClock.isValid()) {
-            m_audioClock.restart();
-        }
-        double w = m_timelineCanvas->width();
-        double pxPerMs = m_timelineCanvas->pixelsPerSecond() / 1000.0;
-        double playheadX = m_timelineCanvas->timeToX(currentMs);
-
-        // If red line is currently outside the normal viewing zone, bring it into view at 20% from left
-        if (w > 100 && pxPerMs > 0.0001 && (playheadX < 0.10 * w || playheadX > 0.85 * w)) {
-            int newScroll = qMax(0, currentMs - static_cast<int>((0.20 * w) / pxPerMs));
-            m_isAutoScrolling = true;
-            m_timelineCanvas->setScrollTime(newScroll);
-            m_isAutoScrolling = false;
-        }
-
-        m_mediaPlayer->setAudioOutput(m_audioOutput);
-        updateAudioVolumes();
-        m_mediaPlayer->play();
+        startPlaybackFromCurrent();
     }
 }
 
@@ -1856,7 +1918,7 @@ void BeatmapEditorWidget::handleStop()
 void BeatmapEditorWidget::handleStepBackward()
 {
     AudioManager::instance().playClickSound();
-    int currentMs = static_cast<int>(m_mediaPlayer->position());
+    int currentMs = static_cast<int>(std::round(m_currentChartTimeMs));
     double step = m_timelineCanvas->quantIntervalMs();
     int targetMs = qMax(0, static_cast<int>(m_timelineCanvas->snapTime(currentMs - static_cast<int>(step + 2))));
     handleSeekRequested(targetMs);
@@ -1865,7 +1927,7 @@ void BeatmapEditorWidget::handleStepBackward()
 void BeatmapEditorWidget::handleStepForward()
 {
     AudioManager::instance().playClickSound();
-    int currentMs = static_cast<int>(m_mediaPlayer->position());
+    int currentMs = static_cast<int>(std::round(m_currentChartTimeMs));
     double step = m_timelineCanvas->quantIntervalMs();
     int targetMs = qMin(m_totalDurationMs, static_cast<int>(m_timelineCanvas->snapTime(currentMs + static_cast<int>(step + 2))));
     handleSeekRequested(targetMs);
@@ -1899,16 +1961,46 @@ void BeatmapEditorWidget::handleSliderReleased()
 
 void BeatmapEditorWidget::handleSeekRequested(int timeMs)
 {
-    m_clockBaseMs = timeMs;
-    m_lastMediaPos = timeMs;
-    m_lastReportedPlaybackMs = static_cast<double>(timeMs);
-    m_lastHitSoundCheckTimeMs = static_cast<double>(timeMs);
-    if (m_audioClock.isValid()) {
-        m_audioClock.restart();
+    int clampedChartMs = qBound(0, timeMs, m_totalDurationMs);
+    m_currentChartTimeMs = static_cast<double>(clampedChartMs);
+    int offset = SettingsManager::instance().audioOffsetMs();
+    int targetAudioPos = clampedChartMs + offset;
+    m_lastHitSoundCheckTimeMs = static_cast<double>(clampedChartMs);
+
+    if (isPlaybackActive()) {
+        if (targetAudioPos >= 0) {
+            m_isPreRoll = false;
+            m_clockBaseMs = targetAudioPos;
+            m_lastMediaPos = targetAudioPos;
+            m_lastReportedPlaybackMs = static_cast<double>(targetAudioPos);
+            m_lastAudioHitSoundMs = static_cast<double>(targetAudioPos);
+            m_audioClock.restart();
+            m_mediaPlayer->setPosition(targetAudioPos);
+            if (m_mediaPlayer->playbackState() != QMediaPlayer::PlayingState) {
+                m_mediaPlayer->play();
+            }
+        } else {
+            m_isPreRoll = true;
+            m_preRollBaseChartMs = static_cast<double>(clampedChartMs);
+            m_lastAudioHitSoundMs = 0.0;
+            m_audioClock.restart();
+            if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) {
+                m_mediaPlayer->pause();
+            }
+            m_mediaPlayer->setPosition(0);
+            m_playbackTimer->start(1);
+        }
+    } else {
+        int clampedAudioPos = qMax(0, targetAudioPos);
+        m_clockBaseMs = clampedAudioPos;
+        m_lastMediaPos = clampedAudioPos;
+        m_lastReportedPlaybackMs = static_cast<double>(clampedAudioPos);
+        m_lastAudioHitSoundMs = static_cast<double>(clampedAudioPos);
+        m_mediaPlayer->setPosition(clampedAudioPos);
     }
-    m_timelineCanvas->setCurrentTime(timeMs);
-    m_mediaPlayer->setPosition(timeMs);
-    updateTimeDisplay(timeMs);
+
+    m_timelineCanvas->setCurrentTime(clampedChartMs);
+    updateTimeDisplay(clampedChartMs);
 
     m_userScrolledAway = false;
     m_playheadInViewMs = 0;
@@ -1917,11 +2009,11 @@ void BeatmapEditorWidget::handleSeekRequested(int timeMs)
     if (!m_timelineCanvas->isScrubbingRuler()) {
         double w = m_timelineCanvas->width();
         double pxPerMs = m_timelineCanvas->pixelsPerSecond() / 1000.0;
-        double playheadX = m_timelineCanvas->timeToX(timeMs);
+        double playheadX = m_timelineCanvas->timeToX(clampedChartMs);
 
         // Only bring playhead into view if seeking placed it completely off-screen
         if (w > 100 && pxPerMs > 0.0001 && (playheadX < 0 || playheadX > w)) {
-            int newScroll = qMax(0, timeMs - static_cast<int>((0.30 * w) / pxPerMs));
+            int newScroll = qMax(0, clampedChartMs - static_cast<int>((0.30 * w) / pxPerMs));
             m_isAutoScrolling = true;
             m_timelineCanvas->setScrollTime(newScroll);
             m_isAutoScrolling = false;
@@ -2237,10 +2329,8 @@ void BeatmapEditorWidget::handleToggleTapRecord()
         m_saveStatusLabel->setVisible(true);
 
         // Turn on playback automatically
-        if (m_mediaPlayer->playbackState() != QMediaPlayer::PlayingState) {
-            m_mediaPlayer->setAudioOutput(m_audioOutput);
-            updateAudioVolumes();
-            m_mediaPlayer->play();
+        if (!isPlaybackActive()) {
+            startPlaybackFromCurrent();
         }
     } else {
         m_tapRecordBtn->setChecked(false);
@@ -2249,8 +2339,8 @@ void BeatmapEditorWidget::handleToggleTapRecord()
         m_saveStatusLabel->setVisible(false);
 
         // Turn on pause automatically
-        if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) {
-            m_mediaPlayer->pause();
+        if (isPlaybackActive()) {
+            pausePlayback();
         }
 
         // Commit recorded notes to Undo stack
@@ -2724,8 +2814,8 @@ void BeatmapEditorWidget::keyPressEvent(QKeyEvent *event)
         if (SettingsManager::isKeyMatching(event, k1) ||
             SettingsManager::isKeyMatching(event, k2)) {
 
-            int currentAudioMs = static_cast<int>(m_mediaPlayer->position());
-            int snappedMs = m_timelineCanvas->snapTime(currentAudioMs);
+            int currentChartMs = static_cast<int>(std::round(m_currentChartTimeMs));
+            int snappedMs = m_timelineCanvas->snapTime(currentChartMs);
 
             // Avoid duplicate note at the same exact snap tick
             bool exists = false;
@@ -2757,6 +2847,56 @@ void BeatmapEditorWidget::keyPressEvent(QKeyEvent *event)
 
 void BeatmapEditorWidget::updatePlaybackTick()
 {
+    int offset = SettingsManager::instance().audioOffsetMs();
+
+    if (m_isPreRoll) {
+        qreal rate = m_mediaPlayer ? m_mediaPlayer->playbackRate() : 1.0;
+        double chartTimeMs = m_preRollBaseChartMs + (m_audioClock.isValid() ? (m_audioClock.nsecsElapsed() / 1000000.0) * rate : 0.0);
+
+        if (chartTimeMs + static_cast<double>(offset) >= 0.0) {
+            m_isPreRoll = false;
+            m_clockBaseMs = 0;
+            m_lastMediaPos = -1;
+            m_lastReportedPlaybackMs = 0.0;
+            m_lastAudioHitSoundMs = -1.0;
+            if (m_mediaPlayer) {
+                m_mediaPlayer->setPosition(0);
+                m_audioClock.restart();
+                m_mediaPlayer->play();
+            }
+        }
+
+        if (chartTimeMs >= m_totalDurationMs) {
+            pausePlayback();
+            m_currentChartTimeMs = static_cast<double>(m_totalDurationMs);
+            m_timelineCanvas->setCurrentTime(m_totalDurationMs);
+            updateTimeDisplay(m_totalDurationMs);
+            return;
+        }
+
+        double preciseTimeMs = qBound(0.0, chartTimeMs, static_cast<double>(m_totalDurationMs));
+        m_currentChartTimeMs = preciseTimeMs;
+
+        if (m_playHitsoundsCheckBox && m_playHitsoundsCheckBox->isChecked()) {
+            double prevVis = m_lastHitSoundCheckTimeMs;
+            if (prevVis >= 0.0 && preciseTimeMs >= prevVis && (preciseTimeMs - prevVis) <= 100.0) {
+                for (const auto &note : m_currentBeatmap.notes) {
+                    if (note.timeMs > prevVis && note.timeMs <= preciseTimeMs) {
+                        m_timelineCanvas->triggerTapFlash(note.timeMs);
+                    }
+                    if (note.timeMs > preciseTimeMs) {
+                        break;
+                    }
+                }
+            }
+        }
+        m_lastHitSoundCheckTimeMs = preciseTimeMs;
+
+        m_timelineCanvas->setCurrentTime(preciseTimeMs);
+        updateTimeDisplay(static_cast<int>(preciseTimeMs));
+        return;
+    }
+
     if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState && m_audioClock.isValid()) {
         qreal rate = m_mediaPlayer->playbackRate();
         qint64 currentMediaPos = m_mediaPlayer->position();
@@ -2770,47 +2910,58 @@ void BeatmapEditorWidget::updatePlaybackTick()
                 m_audioClock.restart();
             }
         }
-        double preciseTimeMs = static_cast<double>(m_clockBaseMs) + (m_audioClock.isValid() ? (m_audioClock.nsecsElapsed() / 1000000.0) * rate : 0.0);
-        if (preciseTimeMs < m_lastReportedPlaybackMs && (m_lastReportedPlaybackMs - preciseTimeMs) < 400.0) {
-            preciseTimeMs = m_lastReportedPlaybackMs;
+        double preciseAudioPosMs = static_cast<double>(m_clockBaseMs) + (m_audioClock.isValid() ? (m_audioClock.nsecsElapsed() / 1000000.0) * rate : 0.0);
+        if (preciseAudioPosMs < m_lastReportedPlaybackMs && (m_lastReportedPlaybackMs - preciseAudioPosMs) < 400.0) {
+            preciseAudioPosMs = m_lastReportedPlaybackMs;
         } else {
-            m_lastReportedPlaybackMs = preciseTimeMs;
+            m_lastReportedPlaybackMs = preciseAudioPosMs;
         }
-        m_lastReportedPlaybackMs = preciseTimeMs;
+        m_lastReportedPlaybackMs = preciseAudioPosMs;
 
-        if (preciseTimeMs >= m_totalDurationMs) {
+        double rawChartTimeMs = preciseAudioPosMs - static_cast<double>(offset);
+        if (rawChartTimeMs >= m_totalDurationMs) {
             m_mediaPlayer->pause();
+            m_currentChartTimeMs = static_cast<double>(m_totalDurationMs);
             m_timelineCanvas->setCurrentTime(m_totalDurationMs);
             updateTimeDisplay(m_totalDurationMs);
             return;
         }
 
-        preciseTimeMs = qBound(0.0, preciseTimeMs, static_cast<double>(m_totalDurationMs));
+        double preciseTimeMs = qBound(0.0, rawChartTimeMs, static_cast<double>(m_totalDurationMs));
+        m_currentChartTimeMs = preciseTimeMs;
 
-        // Hitsound playback when crossing notes during playback
+        // Аудио-хитсаунды привязаны к реальному аудиопотоку, а визуальная вспышка — к курсору таймлайна
         if (m_playHitsoundsCheckBox && m_playHitsoundsCheckBox->isChecked()) {
-            double prevTime = m_lastHitSoundCheckTimeMs;
-            if (prevTime < 0.0 || preciseTimeMs < prevTime || (preciseTimeMs - prevTime) > 100.0) {
-                m_lastHitSoundCheckTimeMs = preciseTimeMs;
-            } else {
+            double prevAudio = m_lastAudioHitSoundMs;
+            if (prevAudio >= 0.0 && preciseAudioPosMs >= prevAudio && (preciseAudioPosMs - prevAudio) <= 100.0) {
                 bool hitTriggered = false;
                 for (const auto &note : m_currentBeatmap.notes) {
-                    if (note.timeMs > prevTime && note.timeMs <= preciseTimeMs) {
+                    if (note.timeMs > prevAudio && note.timeMs <= preciseAudioPosMs) {
                         if (!hitTriggered) {
                             AudioManager::instance().playHitSound();
                             hitTriggered = true;
                         }
+                    }
+                    if (note.timeMs > preciseAudioPosMs) {
+                        break;
+                    }
+                }
+            }
+
+            double prevVis = m_lastHitSoundCheckTimeMs;
+            if (prevVis >= 0.0 && preciseTimeMs >= prevVis && (preciseTimeMs - prevVis) <= 100.0) {
+                for (const auto &note : m_currentBeatmap.notes) {
+                    if (note.timeMs > prevVis && note.timeMs <= preciseTimeMs) {
                         m_timelineCanvas->triggerTapFlash(note.timeMs);
                     }
                     if (note.timeMs > preciseTimeMs) {
                         break;
                     }
                 }
-                m_lastHitSoundCheckTimeMs = preciseTimeMs;
             }
-        } else {
-            m_lastHitSoundCheckTimeMs = preciseTimeMs;
         }
+        m_lastAudioHitSoundMs = preciseAudioPosMs;
+        m_lastHitSoundCheckTimeMs = preciseTimeMs;
 
         m_timelineCanvas->setCurrentTime(preciseTimeMs);
         updateTimeDisplay(static_cast<int>(preciseTimeMs));
@@ -2878,7 +3029,7 @@ void BeatmapEditorWidget::updatePlaybackTick()
             }
         }
     } else {
-        int currentMs = static_cast<int>(m_mediaPlayer->position());
+        int currentMs = static_cast<int>(std::round(m_currentChartTimeMs));
         m_timelineCanvas->setCurrentTime(currentMs);
         updateTimeDisplay(currentMs);
     }

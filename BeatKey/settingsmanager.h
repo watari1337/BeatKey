@@ -51,6 +51,7 @@ public:
     bool setUserSecretKey(const QString &key);
     QString userId() const;
     void regenerateSecretKey();
+    bool ensureUserSecretKey();
     static bool isValidUuid(const QString &key);
 
     // Audio

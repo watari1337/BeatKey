@@ -138,6 +138,8 @@ private:
     void recalculateMapDuration(int audioDurationMs = 0);
     void setMapDuration(int durationMs);
     void updateAudioVolumes();
+    void startPlaybackFromCurrent();
+    void pausePlayback();
 
     // Data
     Beatmap m_currentBeatmap;
@@ -162,6 +164,7 @@ private:
     int m_playheadInViewMs;
 
     // Audio & Waveform
+    bool isPlaybackActive() const;
     QMediaPlayer *m_mediaPlayer;
     QAudioOutput *m_audioOutput;
     QTimer *m_playbackTimer;
@@ -170,6 +173,10 @@ private:
     qint64 m_clockBaseMs;
     double m_lastReportedPlaybackMs = 0.0;
     qint64 m_lastMediaPos;
+    double m_currentChartTimeMs = 0.0;
+    bool m_isPreRoll = false;
+    double m_preRollBaseChartMs = 0.0;
+    double m_lastAudioHitSoundMs = -1.0;
 
     // Undo / Redo
     QUndoStack m_undoStack;

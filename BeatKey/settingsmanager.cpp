@@ -43,6 +43,9 @@ void SettingsManager::loadSettings()
 {
     if (!QFile::exists(m_configPath)) {
         qDebug() << "[SettingsManager] Config file not found, creating default at" << m_configPath;
+        if (m_userSecretKey.isEmpty() || !isValidUuid(m_userSecretKey)) {
+            m_userSecretKey = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
+        }
         saveSettings();
         return;
     }
@@ -217,6 +220,28 @@ void SettingsManager::regenerateSecretKey()
     m_userSecretKey = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
     saveSettings();
     emit userSecretKeyChanged(m_userSecretKey);
+}
+
+bool SettingsManager::ensureUserSecretKey()
+{
+    bool needsNewKey = m_userSecretKey.isEmpty() || !isValidUuid(m_userSecretKey);
+    if (!QFile::exists(m_configPath)) {
+        needsNewKey = true;
+    } else {
+        QSettings settings(m_configPath, QSettings::IniFormat);
+        QString diskKey = settings.value(QStringLiteral("Player/SecretKey")).toString().trimmed();
+        if (diskKey.isEmpty() || !isValidUuid(diskKey)) {
+            needsNewKey = true;
+        }
+    }
+
+    if (needsNewKey) {
+        m_userSecretKey = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
+        saveSettings();
+        emit userSecretKeyChanged(m_userSecretKey);
+        return true;
+    }
+    return false;
 }
 
 int SettingsManager::masterVolume() const { return m_masterVolume; }

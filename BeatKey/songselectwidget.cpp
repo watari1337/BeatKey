@@ -149,7 +149,8 @@ void SongSelectWidget::setupUi()
         int row = m_songListWidget->row(item);
         if (row >= 0 && row < m_loadedBeatmaps.size()) {
             const Beatmap &map = m_loadedBeatmaps[row];
-            if (!AudioManager::instance().isMusicPlaying()) {
+            if (!AudioManager::instance().isMusicPlaying() ||
+                AudioManager::instance().currentTrackSource() != map.extractedAudioPath) {
                 playPreview(map);
             }
         }
@@ -439,10 +440,12 @@ void SongSelectWidget::refreshSongList()
     if (!mapsChanged && m_songListWidget->count() == newMaps.size() && !newMaps.isEmpty()) {
         int curRow = m_songListWidget->currentRow();
         if (curRow >= 0 && curRow < m_loadedBeatmaps.size()) {
-            m_currentSelectedMapHash = m_loadedBeatmaps[curRow].id;
-            updateDetailsCard(m_loadedBeatmaps[curRow]);
-            if (!AudioManager::instance().isMusicPlaying()) {
-                playPreview(m_loadedBeatmaps[curRow]);
+            const Beatmap &map = m_loadedBeatmaps[curRow];
+            m_currentSelectedMapHash = map.id;
+            updateDetailsCard(map);
+            if (!AudioManager::instance().isMusicPlaying() ||
+                AudioManager::instance().currentTrackSource() != map.extractedAudioPath) {
+                playPreview(map);
             }
             refreshCurrentLeaderboard(false);
         }

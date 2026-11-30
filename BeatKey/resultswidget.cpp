@@ -325,6 +325,7 @@ void ResultsWidget::displayResult(const GameResult &result)
 
     // Автоматическая фиксация рекорда в локальной базе и отправка в таблицу лидеров (п. 4.8 ТЗ)
     if (result.isClear && !result.beatmap.id.isEmpty()) {
+        SettingsManager::instance().ensureUserSecretKey();
         ScoreRecord record(
             SettingsManager::instance().nickname(),
             result.score,

@@ -227,10 +227,10 @@ void LeaderboardManager::handleFetchFinished(QNetworkReply *reply, const QString
 
 void LeaderboardManager::submitScore(const QString &mapHash, const ScoreRecord &newRecord)
 {
+    SettingsManager::instance().ensureUserSecretKey();
+
     ScoreRecord finalRecord = newRecord;
-    if (finalRecord.userId.isEmpty()) {
-        finalRecord.userId = SettingsManager::instance().userId();
-    }
+    finalRecord.userId = SettingsManager::instance().userId();
     if (finalRecord.nickname.isEmpty()) {
         finalRecord.nickname = SettingsManager::instance().nickname();
     }

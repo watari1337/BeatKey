@@ -54,6 +54,7 @@ public:
     void resumeMusic();
     void stopMusic();
     bool isMusicPlaying() const;
+    QString currentTrackSource() const { return m_currentTrackSource; }
 
     // ========================================================================
     // Rhythm Synchronization & Timing

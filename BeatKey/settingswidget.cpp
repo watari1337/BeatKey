@@ -1,5 +1,6 @@
 #include "settingswidget.h"
 #include "settingsmanager.h"
+#include "leaderboardmanager.h"
 #include "theme.h"
 #include "audiomanager.h"
 #include "calibrationdialog.h"
@@ -545,7 +546,8 @@ void SettingsWidget::setupUi()
 
 void SettingsWidget::loadFromSettingsManager()
 {
-    const auto &mgr = SettingsManager::instance();
+    auto &mgr = SettingsManager::instance();
+    mgr.ensureUserSecretKey();
 
     if (m_nickEdit) {
         const QSignalBlocker blocker(m_nickEdit);
@@ -988,6 +990,8 @@ void SettingsWidget::handleResetRecords()
                          8)) {
         return;
     }
+
+    LeaderboardManager::instance().clearLocalScores();
 
     // Финальное сообщение об очистке
     showFinalInfo(QStringLiteral("Сброс рекордов"), QStringLiteral("Все локальные рекорды очищены!"));
