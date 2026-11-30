@@ -774,6 +774,189 @@ QString statusLabelErrorStyle()
     );
 }
 
+QString leaderboardCardStyle()
+{
+    return QStringLiteral(
+        "QFrame#leaderboardCard {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(32, 22, 58, 220), stop:1 rgba(48, 28, 80, 220));"
+        "  border: 2px solid #7d44cf;"
+        "  border-radius: 16px;"
+        "}"
+    );
+}
+
+QString leaderboardTabActiveStyle()
+{
+    return QStringLiteral(
+        "QPushButton {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #7d44cf, stop:1 #9b51e0);"
+        "  color: #ffffff;"
+        "  border: 1px solid #bb9af7;"
+        "  border-radius: 8px;"
+        "  font-weight: bold;"
+        "  font-size: 13px;"
+        "  padding: 6px 14px;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "}"
+    );
+}
+
+QString leaderboardTabInactiveStyle()
+{
+    return QStringLiteral(
+        "QPushButton {"
+        "  background: rgba(28, 20, 48, 180);"
+        "  color: #a09cb0;"
+        "  border: 1px solid #5a388f;"
+        "  border-radius: 8px;"
+        "  font-size: 13px;"
+        "  padding: 6px 14px;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "}"
+        "QPushButton:hover {"
+        "  background: #3a2b56;"
+        "  border-color: #7d44cf;"
+        "  color: #ffffff;"
+        "}"
+    );
+}
+
+QString leaderboardTableStyle()
+{
+    return QStringLiteral(
+        "QTableWidget {"
+        "  background: transparent;"
+        "  border: none;"
+        "  gridline-color: transparent;"
+        "  outline: none;"
+        "  selection-background-color: transparent;"
+        "}"
+        "QTableWidget::item {"
+        "  padding: 6px 8px;"
+        "  border-bottom: 1px solid rgba(90, 56, 143, 80);"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "  font-size: 13px;"
+        "  color: #ffffff;"
+        "}"
+        "QTableWidget::item:selected {"
+        "  background: rgba(125, 68, 207, 40);"
+        "}"
+        "QHeaderView::section {"
+        "  background: rgba(20, 14, 34, 180);"
+        "  color: #8888aa;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "  font-size: 11px;"
+        "  font-weight: bold;"
+        "  text-transform: uppercase;"
+        "  border: none;"
+        "  border-bottom: 1px solid #5a388f;"
+        "  padding: 6px 8px;"
+        "}"
+    );
+}
+
+QString leaderboardUserBestCardStyle()
+{
+    return QStringLiteral(
+        "QFrame {"
+        "  background: rgba(24, 16, 44, 230);"
+        "  border: 1px solid #7d44cf;"
+        "  border-radius: 10px;"
+        "  padding: 4px;"
+        "}"
+    );
+}
+
+QString leaderboardHeaderLabelStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 16px;"
+        "font-weight: 700;"
+        "color: #ffffff;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString leaderboardStatusLabelStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "color: #a09cb0;"
+        "font-size: 11px;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString leaderboardEmptyLabelStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "color: #8888aa;"
+        "font-size: 13px;"
+        "font-style: italic;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString leaderboardUserBestLabelStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "color: #d1c4e9;"
+        "font-size: 12px;"
+        "font-weight: 600;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString songSelectListStyle()
+{
+    return QStringLiteral(
+        "QListWidget {"
+        "  background: rgba(28, 20, 48, 180);"
+        "  border: 1px solid #5a388f;"
+        "  border-radius: 12px;"
+        "  padding: 8px;"
+        "  outline: none;"
+        "}"
+        "QListWidget::item {"
+        "  background: #251b3d;"
+        "  border: 1px solid #553388;"
+        "  border-radius: 8px;"
+        "  padding: 4px 6px;"
+        "  margin-bottom: 8px;"
+        "  color: #ffffff;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "  font-size: 14px;"
+        "}"
+        "QListWidget::item:hover {"
+        "  background: #3a2b56;"
+        "  border: 1px solid #7d44cf;"
+        "}"
+        "QListWidget::item:selected {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #5c2bb8, stop:1 #8e44ad);"
+        "  border: 1px solid #a259ff;"
+        "  font-weight: bold;"
+        "}"
+    );
+}
+
+QString songSelectDetailsCardStyle()
+{
+    return QStringLiteral(
+        "QFrame#detailsCard {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(32, 22, 58, 220), stop:1 rgba(48, 28, 80, 220));"
+        "  border: 2px solid #7d44cf;"
+        "  border-radius: 16px;"
+        "}"
+    );
+}
+
 } // namespace Theme
 
 // ============================================================================
@@ -974,4 +1157,20 @@ void MarqueeLabel::paintEvent(QPaintEvent *event)
     double drawX = -m_scrollX;
     painter.drawText(QPointF(drawX, y), m_text);
     painter.drawText(QPointF(drawX + totalLoop, y), m_text);
+}
+
+void MarqueeLabel::resizeEvent(QResizeEvent *event)
+{
+    QWidget::resizeEvent(event);
+    if (m_active) {
+        QFontMetrics fm(m_font);
+        if (fm.horizontalAdvance(m_text) > width() && width() > 10) {
+            if (!m_timer->isActive()) {
+                m_timer->start();
+            }
+        } else {
+            m_timer->stop();
+            m_scrollX = 0.0;
+        }
+    }
 }

@@ -25,7 +25,6 @@ ResultsWidget::ResultsWidget(QWidget *parent)
     , m_countMissLabel(nullptr)
     , m_retryBtn(nullptr)
     , m_exitBtn(nullptr)
-    , m_leaderboardManager(new LeaderboardManager(this))
 {
     setAttribute(Qt::WA_StyledBackground, true);
     setupUi();
@@ -334,9 +333,11 @@ void ResultsWidget::displayResult(const GameResult &result)
             result.count300,
             result.count200,
             result.count100,
-            result.countMiss
+            result.countMiss,
+            QString(),
+            SettingsManager::instance().userId()
         );
-        m_leaderboardManager->submitScore(result.beatmap.id, record);
+        LeaderboardManager::instance().submitScore(result.beatmap.id, record);
     }
 }
 

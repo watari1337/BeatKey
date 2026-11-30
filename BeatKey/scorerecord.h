@@ -10,6 +10,7 @@
  * Соответствует спецификации пункта 4.8 ТЗ «BeatKey».
  */
 struct ScoreRecord {
+    QString userId;   // Уникальный публичный ID игрока (хеш от UUID)
     QString nickname;
     int score = 0;
     double accuracy = 0.0;
@@ -26,8 +27,10 @@ struct ScoreRecord {
 
     ScoreRecord(const QString &nick, int sc, double acc, int combo,
                 int c300, int c200, int c100, int cMiss,
-                const QString &dt = QString())
-        : nickname(nick)
+                const QString &dt = QString(),
+                const QString &uId = QString())
+        : userId(uId)
+        , nickname(nick)
         , score(sc)
         , accuracy(acc)
         , maxCombo(combo)
@@ -39,8 +42,20 @@ struct ScoreRecord {
     {
     }
 
+    QString rank() const {
+        if (accuracy >= 100.0) return QStringLiteral("SS");
+        if (accuracy >= 95.0) return QStringLiteral("S");
+        if (accuracy >= 90.0) return QStringLiteral("A");
+        if (accuracy >= 80.0) return QStringLiteral("B");
+        if (accuracy >= 70.0) return QStringLiteral("C");
+        return QStringLiteral("D");
+    }
+
     QJsonObject toJson() const {
         QJsonObject obj;
+        if (!userId.isEmpty()) {
+            obj["userId"] = userId;
+        }
         obj["nickname"] = nickname;
         obj["score"] = score;
         obj["accuracy"] = accuracy;
@@ -55,6 +70,7 @@ struct ScoreRecord {
 
     static ScoreRecord fromJson(const QJsonObject &obj) {
         ScoreRecord rec;
+        rec.userId = obj.value("userId").toString();
         rec.nickname = obj.value("nickname").toString();
         rec.score = obj.value("score").toInt();
         rec.accuracy = obj.value("accuracy").toDouble();

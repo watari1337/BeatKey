@@ -68,6 +68,10 @@ private:
 
     // Form controls
     QLineEdit *m_nickEdit;
+    QLineEdit *m_secretKeyEdit;
+    QPushButton *m_copyKeyBtn;
+    QPushButton *m_restoreKeyBtn;
+    QPushButton *m_toggleKeyVisBtn;
 
     QSlider *m_masterSlider;
     QLabel *m_masterValLabel;
@@ -94,6 +98,7 @@ private:
     QPushButton *m_backBtn;
 
     void handleResetRecords();
+    void handleRestoreKey();
     bool showConfirmStep(const QString &title, const QString &message, const QString &confirmText = QStringLiteral("Да, продолжить"), int step = 1);
     bool showInputStep(const QString &title, const QString &message, const QString &expectedText, bool caseSensitive = true, int step = 1);
     void showFinalInfo(const QString &title, const QString &message);

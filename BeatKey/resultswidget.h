@@ -7,8 +7,6 @@
 
 #include "gameresult.h"
 
-class LeaderboardManager;
-
 /**
  * @brief ResultsWidget отображает экран итоговых результатов и достижений после завершения карты.
  * Соответствует спецификации пунктов 4.7.10 и 4.7.11 ТЗ BeatKey.
@@ -53,8 +51,6 @@ private:
 
     QPushButton *m_retryBtn;
     QPushButton *m_exitBtn;
-
-    LeaderboardManager *m_leaderboardManager;
 };
 
 #endif // RESULTSWIDGET_H

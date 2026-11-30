@@ -55,6 +55,13 @@ void SettingsManager::loadSettings()
         m_nickname = DEFAULT_NICKNAME;
     }
 
+    m_userSecretKey = settings.value(QStringLiteral("Player/SecretKey")).toString().trimmed();
+    if (m_userSecretKey.isEmpty() || !isValidUuid(m_userSecretKey)) {
+        m_userSecretKey = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
+        settings.setValue(QStringLiteral("Player/SecretKey"), m_userSecretKey);
+        settings.sync();
+    }
+
     // Audio
     m_masterVolume = std::clamp(settings.value(QStringLiteral("Audio/MasterVolume"), DEFAULT_MASTER_VOLUME).toInt(), 0, 100);
     m_musicVolume = std::clamp(settings.value(QStringLiteral("Audio/MusicVolume"), DEFAULT_MUSIC_VOLUME).toInt(), 0, 100);
@@ -94,6 +101,7 @@ void SettingsManager::saveSettings()
     QSettings settings(m_configPath, QSettings::IniFormat);
 
     settings.setValue(QStringLiteral("Player/Nickname"), m_nickname);
+    settings.setValue(QStringLiteral("Player/SecretKey"), m_userSecretKey);
 
     settings.setValue(QStringLiteral("Audio/MasterVolume"), m_masterVolume);
     settings.setValue(QStringLiteral("Audio/MusicVolume"), m_musicVolume);
@@ -162,6 +170,53 @@ void SettingsManager::setNickname(const QString &nick)
         m_nickname = clean;
         emit nicknameChanged(m_nickname);
     }
+}
+
+QString SettingsManager::userSecretKey() const
+{
+    return m_userSecretKey;
+}
+
+bool SettingsManager::isValidUuid(const QString &key)
+{
+    QString clean = key.trimmed();
+    if (clean.startsWith('{') && clean.endsWith('}')) {
+        clean = clean.mid(1, clean.length() - 2);
+    }
+    QUuid u = QUuid::fromString(clean);
+    return !u.isNull();
+}
+
+bool SettingsManager::setUserSecretKey(const QString &key)
+{
+    QString clean = key.trimmed();
+    if (clean.startsWith('{') && clean.endsWith('}')) {
+        clean = clean.mid(1, clean.length() - 2);
+    }
+    if (!isValidUuid(clean)) {
+        return false;
+    }
+    QUuid u = QUuid::fromString(clean);
+    clean = u.toString(QUuid::WithoutBraces).toLower();
+    if (m_userSecretKey != clean) {
+        m_userSecretKey = clean;
+        saveSettings();
+        emit userSecretKeyChanged(m_userSecretKey);
+    }
+    return true;
+}
+
+QString SettingsManager::userId() const
+{
+    QByteArray hash = QCryptographicHash::hash(m_userSecretKey.toUtf8(), QCryptographicHash::Sha256).toHex();
+    return QString::fromLatin1(hash.left(20));
+}
+
+void SettingsManager::regenerateSecretKey()
+{
+    m_userSecretKey = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
+    saveSettings();
+    emit userSecretKeyChanged(m_userSecretKey);
 }
 
 int SettingsManager::masterVolume() const { return m_masterVolume; }

@@ -6,6 +6,8 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QSettings>
+#include <QUuid>
+#include <QCryptographicHash>
 
 /**
  * @brief SettingsManager handles loading, storing, and accessing game configuration.
@@ -44,6 +46,12 @@ public:
     // Player Profile
     QString nickname() const;
     void setNickname(const QString &nick);
+
+    QString userSecretKey() const;
+    bool setUserSecretKey(const QString &key);
+    QString userId() const;
+    void regenerateSecretKey();
+    static bool isValidUuid(const QString &key);
 
     // Audio
     int masterVolume() const;
@@ -102,6 +110,7 @@ public:
 
 signals:
     void nicknameChanged(const QString &nickname);
+    void userSecretKeyChanged(const QString &key);
     void masterVolumeChanged(int volume);
     void musicVolumeChanged(int volume);
     void sfxVolumeChanged(int volume);
@@ -126,6 +135,7 @@ private:
 
     // Cached values
     QString m_nickname;
+    QString m_userSecretKey;
     int m_masterVolume;
     int m_musicVolume;
     int m_sfxVolume;

@@ -61,6 +61,10 @@ namespace Colors {
     inline const QColor CountdownOverlayDim{16, 10, 28, 80}; // Полупрозрачное затемнение при отсчете
     inline const QColor CountdownBadgeBg{26, 16, 48, 120}; // Полупрозрачный фон бейджа отсчета
     inline const QColor CountdownBadgeBorder{187, 154, 247, 180}; // Неоновый контур бейджа
+    inline const QColor RankGold{241, 196, 15};    // #f1c40f
+    inline const QColor RankSilver{189, 195, 199}; // #bdc3c7
+    inline const QColor RankBronze{230, 126, 34};  // #e67e22
+    inline const QColor LeaderboardRowHighlight{125, 68, 207, 45};
 }
 
     /*namespace Colors {
@@ -174,6 +178,18 @@ namespace Colors {
     QString checkBoxStyle();
     QString statusLabelSuccessStyle();
     QString statusLabelErrorStyle();
+
+    QString leaderboardCardStyle();
+    QString leaderboardTabActiveStyle();
+    QString leaderboardTabInactiveStyle();
+    QString leaderboardTableStyle();
+    QString leaderboardUserBestCardStyle();
+    QString leaderboardHeaderLabelStyle();
+    QString leaderboardStatusLabelStyle();
+    QString leaderboardEmptyLabelStyle();
+    QString leaderboardUserBestLabelStyle();
+    QString songSelectListStyle();
+    QString songSelectDetailsCardStyle();
 }
 
 /**
@@ -213,6 +229,7 @@ public:
 
 protected:
     void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void onTick();

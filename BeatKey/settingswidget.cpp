@@ -13,6 +13,9 @@
 #include <QDialog>
 #include <QGraphicsDropShadowEffect>
 #include <QPainter>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QToolTip>
 
 // ============================================================================
 // KeyBindButton Implementation
@@ -117,6 +120,10 @@ void KeyBindButton::updateButtonText()
 SettingsWidget::SettingsWidget(QWidget *parent)
     : QWidget(parent)
     , m_nickEdit(nullptr)
+    , m_secretKeyEdit(nullptr)
+    , m_copyKeyBtn(nullptr)
+    , m_restoreKeyBtn(nullptr)
+    , m_toggleKeyVisBtn(nullptr)
     , m_masterSlider(nullptr)
     , m_masterValLabel(nullptr)
     , m_musicSlider(nullptr)
@@ -248,11 +255,15 @@ void SettingsWidget::setupUi()
     {
         auto *playerContent = new QWidget(contentWidget);
         playerContent->setStyleSheet(QStringLiteral("border:none; background:transparent;"));
-        auto *layout = new QHBoxLayout(playerContent);
+        auto *layout = new QVBoxLayout(playerContent);
         layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(12);
 
-        auto *label = new QLabel(QStringLiteral("Имя игрока (никнейм):"), playerContent);
-        label->setStyleSheet(QStringLiteral("font-size: 14px;"));
+        // Nickname Row
+        auto *nickRow = new QHBoxLayout();
+        auto *nickLabel = new QLabel(QStringLiteral("Имя игрока (никнейм):"), playerContent);
+        nickLabel->setStyleSheet(QStringLiteral("font-size: 14px;"));
+        nickLabel->setMinimumWidth(160);
 
         m_nickEdit = new QLineEdit(playerContent);
         m_nickEdit->setMaxLength(20);
@@ -266,8 +277,68 @@ void SettingsWidget::setupUi()
             }
         });
 
-        layout->addWidget(label);
-        layout->addWidget(m_nickEdit, 1);
+        nickRow->addWidget(nickLabel);
+        nickRow->addWidget(m_nickEdit, 1);
+        layout->addLayout(nickRow);
+
+        // Key Row
+        auto *keyRow = new QHBoxLayout();
+        keyRow->setSpacing(8);
+
+        auto *keyLabel = new QLabel(QStringLiteral("Ключ профиля (UUID):"), playerContent);
+        keyLabel->setStyleSheet(QStringLiteral("font-size: 14px;"));
+        keyLabel->setMinimumWidth(160);
+
+        m_secretKeyEdit = new QLineEdit(playerContent);
+        m_secretKeyEdit->setReadOnly(true);
+        m_secretKeyEdit->setEchoMode(QLineEdit::Password);
+        m_secretKeyEdit->setStyleSheet(Theme::lineEditStyle());
+        m_secretKeyEdit->setToolTip(QStringLiteral("Секретный UUID аккаунта для глобального рейтинга"));
+
+        m_toggleKeyVisBtn = new QPushButton(QStringLiteral("Показать"), playerContent);
+        m_toggleKeyVisBtn->setCursor(Qt::PointingHandCursor);
+        m_toggleKeyVisBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        m_toggleKeyVisBtn->setFixedHeight(36);
+        connect(m_toggleKeyVisBtn, &QPushButton::clicked, this, [this]() {
+            AudioManager::instance().playClickSound();
+            if (m_secretKeyEdit->echoMode() == QLineEdit::Password) {
+                m_secretKeyEdit->setEchoMode(QLineEdit::Normal);
+                m_toggleKeyVisBtn->setText(QStringLiteral("Скрыть"));
+            } else {
+                m_secretKeyEdit->setEchoMode(QLineEdit::Password);
+                m_toggleKeyVisBtn->setText(QStringLiteral("Показать"));
+            }
+        });
+
+        m_copyKeyBtn = new QPushButton(QStringLiteral("Скопировать"), playerContent);
+        m_copyKeyBtn->setCursor(Qt::PointingHandCursor);
+        m_copyKeyBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        m_copyKeyBtn->setFixedHeight(36);
+        connect(m_copyKeyBtn, &QPushButton::clicked, this, [this]() {
+            AudioManager::instance().playClickSound();
+            QGuiApplication::clipboard()->setText(SettingsManager::instance().userSecretKey());
+            QToolTip::showText(m_copyKeyBtn->mapToGlobal(QPoint(0, -30)), QStringLiteral("Ключ скопирован в буфер обмена"));
+        });
+
+        m_restoreKeyBtn = new QPushButton(QStringLiteral("Восстановить..."), playerContent);
+        m_restoreKeyBtn->setCursor(Qt::PointingHandCursor);
+        m_restoreKeyBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        m_restoreKeyBtn->setFixedHeight(36);
+        connect(m_restoreKeyBtn, &QPushButton::clicked, this, &SettingsWidget::handleRestoreKey);
+
+        keyRow->addWidget(keyLabel);
+        keyRow->addWidget(m_secretKeyEdit, 1);
+        keyRow->addWidget(m_toggleKeyVisBtn);
+        keyRow->addWidget(m_copyKeyBtn);
+        keyRow->addWidget(m_restoreKeyBtn);
+        layout->addLayout(keyRow);
+
+        // Hint label
+        auto *hintLabel = new QLabel(QStringLiteral("Уникальный UUID-ключ идентифицирует вас в глобальной таблице рекордов и не виден другим игрокам. Сохраните его, чтобы восстановить результаты на другом устройстве."), playerContent);
+        hintLabel->setStyleSheet(Theme::secondaryLabelStyle());
+        hintLabel->setWordWrap(true);
+        layout->addWidget(hintLabel);
+
         contentLayout->addWidget(createSection(QStringLiteral("Профиль игрока"), playerContent));
     }
 
@@ -479,6 +550,9 @@ void SettingsWidget::loadFromSettingsManager()
     if (m_nickEdit) {
         const QSignalBlocker blocker(m_nickEdit);
         m_nickEdit->setText(mgr.nickname());
+    }
+    if (m_secretKeyEdit) {
+        m_secretKeyEdit->setText(mgr.userSecretKey());
     }
     if (m_masterSlider) {
         const QSignalBlocker blocker(m_masterSlider);
@@ -917,4 +991,107 @@ void SettingsWidget::handleResetRecords()
 
     // Финальное сообщение об очистке
     showFinalInfo(QStringLiteral("Сброс рекордов"), QStringLiteral("Все локальные рекорды очищены!"));
+}
+
+void SettingsWidget::handleRestoreKey()
+{
+    AudioManager::instance().playClickSound();
+
+    QDialog dialog(this);
+    dialog.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    dialog.setAttribute(Qt::WA_TranslucentBackground);
+
+    auto *outerLayout = new QVBoxLayout(&dialog);
+    outerLayout->setContentsMargins(0, 0, 0, 0);
+
+    auto *container = new QFrame(&dialog);
+    container->setObjectName(QStringLiteral("dialogContainer"));
+    container->setStyleSheet(Theme::dialogContainerStyle());
+    container->setFixedWidth(460);
+    outerLayout->addWidget(container);
+
+    auto *shadow = new QGraphicsDropShadowEffect(container);
+    shadow->setBlurRadius(24);
+    shadow->setColor(QColor(0, 0, 0, 180));
+    shadow->setOffset(0, 8);
+    container->setGraphicsEffect(shadow);
+
+    auto *innerLayout = new QVBoxLayout(container);
+    innerLayout->setContentsMargins(28, 24, 28, 24);
+    innerLayout->setSpacing(16);
+
+    auto *headerLayout = new QHBoxLayout();
+    auto *titleLabel = new QLabel(QStringLiteral("Восстановление профиля"), container);
+    titleLabel->setAlignment(Qt::AlignCenter);
+    titleLabel->setStyleSheet(Theme::dialogTitleStyle());
+    headerLayout->addWidget(titleLabel, 1);
+
+    auto *closeBtn = new QPushButton(QStringLiteral("✕"), container);
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    closeBtn->setFixedSize(28, 28);
+    closeBtn->setStyleSheet(Theme::dialogCloseButtonStyle());
+    connect(closeBtn, &QPushButton::clicked, &dialog, [&dialog]() {
+        AudioManager::instance().playClickSound();
+        dialog.reject();
+    });
+    headerLayout->addWidget(closeBtn);
+    innerLayout->addLayout(headerLayout);
+
+    auto *msgLabel = new QLabel(QStringLiteral("Вставьте ваш секретный ключ профиля (UUID v4), чтобы восстановить привязку к вашим рекордам:"), container);
+    msgLabel->setAlignment(Qt::AlignCenter);
+    msgLabel->setWordWrap(true);
+    msgLabel->setStyleSheet(Theme::dialogMessageStyle());
+    innerLayout->addWidget(msgLabel);
+
+    auto *keyInput = new QLineEdit(container);
+    keyInput->setPlaceholderText(QStringLiteral("например: f47ac10b-58cc-4372-a567-0e02b2c3d479"));
+    keyInput->setStyleSheet(Theme::lineEditStyle());
+    keyInput->setMinimumHeight(38);
+    innerLayout->addWidget(keyInput);
+
+    auto *statusLabel = new QLabel(container);
+    statusLabel->setAlignment(Qt::AlignCenter);
+    statusLabel->setStyleSheet(Theme::statusLabelErrorStyle());
+    statusLabel->setVisible(false);
+    innerLayout->addWidget(statusLabel);
+
+    auto *btnLayout = new QHBoxLayout();
+    btnLayout->setSpacing(12);
+
+    auto *cancelBtn = new QPushButton(QStringLiteral("Отмена"), container);
+    cancelBtn->setCursor(Qt::PointingHandCursor);
+    cancelBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    cancelBtn->setFixedHeight(38);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, [&dialog]() {
+        AudioManager::instance().playClickSound();
+        dialog.reject();
+    });
+
+    auto *applyBtn = new QPushButton(QStringLiteral("Применить"), container);
+    applyBtn->setCursor(Qt::PointingHandCursor);
+    applyBtn->setStyleSheet(Theme::primaryButtonStyle());
+    applyBtn->setFixedHeight(38);
+    connect(applyBtn, &QPushButton::clicked, this, [&dialog, keyInput, statusLabel, this]() {
+        AudioManager::instance().playClickSound();
+        QString entered = keyInput->text().trimmed();
+        if (!SettingsManager::isValidUuid(entered)) {
+            statusLabel->setText(QStringLiteral("Некорректный формат UUID ключа"));
+            statusLabel->setVisible(true);
+            return;
+        }
+        SettingsManager::instance().setUserSecretKey(entered);
+        if (m_secretKeyEdit) {
+            m_secretKeyEdit->setText(SettingsManager::instance().userSecretKey());
+        }
+        dialog.accept();
+        showFinalInfo(QStringLiteral("Профиль обновлен"),
+                      QStringLiteral("Ключ профиля успешно обновлен. Ваши рекорды синхронизированы с данным идентификатором."));
+    });
+
+    btnLayout->addWidget(cancelBtn);
+    btnLayout->addWidget(applyBtn);
+    innerLayout->addLayout(btnLayout);
+
+    outerLayout->addWidget(container);
+    dialog.exec();
 }

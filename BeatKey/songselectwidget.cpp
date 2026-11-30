@@ -4,6 +4,8 @@
 #include "audiomanager.h"
 #include "theme.h"
 #include "covermanager.h"
+#include "leaderboardmanager.h"
+#include "settingsmanager.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -43,10 +45,34 @@ SongSelectWidget::SongSelectWidget(QWidget *parent)
     , m_notesCountLabel(nullptr)
     , m_durationLabel(nullptr)
     , m_startPlayBtn(nullptr)
+    , m_tabGlobalBtn(nullptr)
+    , m_tabLocalBtn(nullptr)
+    , m_refreshLeaderboardBtn(nullptr)
+    , m_leaderboardStatusLabel(nullptr)
+    , m_leaderboardTable(nullptr)
+    , m_emptyLeaderboardLabel(nullptr)
+    , m_userBestCard(nullptr)
+    , m_userBestLabel(nullptr)
+    , m_isGlobalTabActive(true)
 {
     setAttribute(Qt::WA_StyledBackground, true);
     songsDirectory(); // Гарантируем создание папки songs около исполняемого файла
     setupUi();
+
+    connect(&LeaderboardManager::instance(), &LeaderboardManager::leaderboardLoaded,
+            this, &SongSelectWidget::handleLeaderboardLoaded);
+    connect(&LeaderboardManager::instance(), &LeaderboardManager::statusMessage,
+            this, [this](const QString &msg) {
+                if (m_leaderboardStatusLabel) {
+                    m_leaderboardStatusLabel->setText(msg);
+                }
+            });
+    connect(&LeaderboardManager::instance(), &LeaderboardManager::networkError,
+            this, [this](const QString &err) {
+                if (m_leaderboardStatusLabel) {
+                    m_leaderboardStatusLabel->setText(err);
+                }
+            });
 }
 
 void SongSelectWidget::paintEvent(QPaintEvent *event)
@@ -104,7 +130,7 @@ void SongSelectWidget::setupUi()
     mainLayout->addLayout(headerLayout);
 
     // ========================================================================
-    // Central Container (Split into Song List and Large Details Card)
+    // Central Container (Split into Song List and Details Card with embedded Leaderboard)
     // ========================================================================
     m_contentContainer = new QWidget(this);
     m_contentContainer->setStyleSheet(QStringLiteral("background: transparent;"));
@@ -114,36 +140,9 @@ void SongSelectWidget::setupUi()
 
     // 1. Song List (Left column)
     m_songListWidget = new QListWidget(m_contentContainer);
-    m_songListWidget->setMinimumWidth(360);
-    m_songListWidget->setMaximumWidth(440);
-    m_songListWidget->setStyleSheet(QStringLiteral(
-        "QListWidget {"
-        "  background: rgba(28, 20, 48, 180);"
-        "  border: 1px solid #5a388f;"
-        "  border-radius: 12px;"
-        "  padding: 8px;"
-        "  outline: none;"
-        "}"
-        "QListWidget::item {"
-        "  background: #251b3d;"
-        "  border: 1px solid #553388;"
-        "  border-radius: 8px;"
-        "  padding: 4px 6px;"
-        "  margin-bottom: 8px;"
-        "  color: #ffffff;"
-        "  font-family: 'Segoe UI', sans-serif;"
-        "  font-size: 14px;"
-        "}"
-        "QListWidget::item:hover {"
-        "  background: #3a2b56;"
-        "  border: 1px solid #7d44cf;"
-        "}"
-        "QListWidget::item:selected {"
-        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #5c2bb8, stop:1 #8e44ad);"
-        "  border: 1px solid #a259ff;"
-        "  font-weight: bold;"
-        "}"
-    ));
+    m_songListWidget->setMinimumWidth(340);
+    m_songListWidget->setMaximumWidth(420);
+    m_songListWidget->setStyleSheet(Theme::songSelectListStyle());
     connect(m_songListWidget, &QListWidget::currentRowChanged,
             this, &SongSelectWidget::handleSongSelected);
     connect(m_songListWidget, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
@@ -158,16 +157,10 @@ void SongSelectWidget::setupUi()
 
     contentLayout->addWidget(m_songListWidget);
 
-    // 2. Large Colored Details Card (Right column)
+    // 2. Large Colored Details Card with embedded Leaderboard (Right column)
     m_detailsCard = new QFrame(m_contentContainer);
     m_detailsCard->setObjectName(QStringLiteral("detailsCard"));
-    m_detailsCard->setStyleSheet(QStringLiteral(
-        "QFrame#detailsCard {"
-        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(32, 22, 58, 220), stop:1 rgba(48, 28, 80, 220));"
-        "  border: 2px solid #7d44cf;"
-        "  border-radius: 16px;"
-        "}"
-    ));
+    m_detailsCard->setStyleSheet(Theme::songSelectDetailsCardStyle());
 
     auto *cardShadow = new QGraphicsDropShadowEffect(m_detailsCard);
     cardShadow->setBlurRadius(20);
@@ -176,15 +169,15 @@ void SongSelectWidget::setupUi()
     m_detailsCard->setGraphicsEffect(cardShadow);
 
     auto *detailsLayout = new QVBoxLayout(m_detailsCard);
-    detailsLayout->setContentsMargins(30, 26, 30, 26);
-    detailsLayout->setSpacing(16);
+    detailsLayout->setContentsMargins(28, 22, 28, 22);
+    detailsLayout->setSpacing(12);
 
-    // Header inside card (Cover Art + Title/Artist/Mapper)
+    // Header inside card (Cover Art + Title Marquee/Artist/Mapper)
     auto *topMetaLayout = new QHBoxLayout();
-    topMetaLayout->setSpacing(20);
+    topMetaLayout->setSpacing(18);
 
     m_coverArtLabel = new QLabel(m_detailsCard);
-    m_coverArtLabel->setFixedSize(140, 140);
+    m_coverArtLabel->setFixedSize(96, 96);
     m_coverArtLabel->setStyleSheet(QStringLiteral(
         "background: #181128;"
         "border: 1px solid #65439c;"
@@ -196,27 +189,26 @@ void SongSelectWidget::setupUi()
 
     auto *titleCol = new QVBoxLayout();
     titleCol->setAlignment(Qt::AlignVCenter);
-    titleCol->setSpacing(6);
+    titleCol->setSpacing(4);
 
-    m_titleLabel = new QLabel(m_detailsCard);
-    m_titleLabel->setStyleSheet(QStringLiteral(
-        "font-family: 'Segoe UI', sans-serif;"
-        "font-size: 24px;"
-        "font-weight: 900;"
-        "color: #ffffff;"
-    ));
-    m_titleLabel->setWordWrap(true);
+    m_titleLabel = new MarqueeLabel(m_detailsCard);
+    m_titleLabel->setLabelFont(QFont(QStringLiteral("Segoe UI"), 20, QFont::Bold));
+    m_titleLabel->setTextColor(Theme::Colors::TextPrimary);
+    m_titleLabel->setFixedHeight(32);
+    m_titleLabel->setActive(true);
 
     m_artistLabel = new QLabel(m_detailsCard);
     m_artistLabel->setStyleSheet(QStringLiteral(
         "font-family: 'Segoe UI', sans-serif;"
-        "font-size: 16px;"
+        "font-size: 15px;"
         "font-weight: 600;"
         "color: #bb9af7;"
+        "background: transparent;"
+        "border: none;"
     ));
 
     m_mapperLabel = new QLabel(m_detailsCard);
-    m_mapperLabel->setStyleSheet(QStringLiteral("color: #a09cb0; font-size: 13px;"));
+    m_mapperLabel->setStyleSheet(QStringLiteral("color: #a09cb0; font-size: 12px; background: transparent; border: none;"));
 
     titleCol->addWidget(m_titleLabel);
     titleCol->addWidget(m_artistLabel);
@@ -226,15 +218,9 @@ void SongSelectWidget::setupUi()
     topMetaLayout->addLayout(titleCol, 1);
     detailsLayout->addLayout(topMetaLayout);
 
-    // Separator line
-    auto *separator = new QFrame(m_detailsCard);
-    separator->setFrameShape(QFrame::HLine);
-    separator->setStyleSheet(QStringLiteral("background: #5a388f; max-height: 1px; border: none;"));
-    detailsLayout->addWidget(separator);
-
-    // Grid of parameters (Difficulty, BPM, Notes count, Duration)
-    auto *grid = new QGridLayout();
-    grid->setSpacing(16);
+    // Horizontal Row of Parameters (Difficulty, BPM, Notes count, Duration)
+    auto *paramsLayout = new QHBoxLayout();
+    paramsLayout->setSpacing(10);
 
     auto createParamBox = [this](const QString &title, QLabel *&valLabel) -> QWidget* {
         auto *box = new QWidget(m_detailsCard);
@@ -242,36 +228,136 @@ void SongSelectWidget::setupUi()
             "background: rgba(24, 17, 44, 180);"
             "border: 1px solid #5a388f;"
             "border-radius: 8px;"
-            "padding: 8px;"
         ));
         auto *l = new QVBoxLayout(box);
-        l->setContentsMargins(10, 8, 10, 8);
-        l->setSpacing(4);
+        l->setContentsMargins(10, 6, 10, 6);
+        l->setSpacing(2);
 
         auto *t = new QLabel(title, box);
-        t->setStyleSheet(QStringLiteral("color: #8888aa; font-size: 11px; font-weight: bold; text-transform: uppercase;"));
+        t->setStyleSheet(QStringLiteral("color: #8888aa; font-size: 10px; font-weight: bold; text-transform: uppercase; background: transparent; border: none;"));
 
         valLabel = new QLabel(QStringLiteral("-"), box);
-        valLabel->setStyleSheet(QStringLiteral("color: #ffffff; font-size: 15px; font-weight: bold;"));
+        valLabel->setStyleSheet(QStringLiteral("color: #ffffff; font-size: 14px; font-weight: bold; background: transparent; border: none;"));
 
         l->addWidget(t);
         l->addWidget(valLabel);
         return box;
     };
 
-    grid->addWidget(createParamBox(QStringLiteral("Сложность"), m_difficultyLabel), 0, 0);
-    grid->addWidget(createParamBox(QStringLiteral("Темп (BPM)"), m_bpmLabel), 0, 1);
-    grid->addWidget(createParamBox(QStringLiteral("Количество нот"), m_notesCountLabel), 1, 0);
-    grid->addWidget(createParamBox(QStringLiteral("Длительность"), m_durationLabel), 1, 1);
+    paramsLayout->addWidget(createParamBox(QStringLiteral("Сложность"), m_difficultyLabel));
+    paramsLayout->addWidget(createParamBox(QStringLiteral("Темп (BPM)"), m_bpmLabel));
+    paramsLayout->addWidget(createParamBox(QStringLiteral("Количество нот"), m_notesCountLabel));
+    paramsLayout->addWidget(createParamBox(QStringLiteral("Длительность"), m_durationLabel));
 
-    detailsLayout->addLayout(grid);
-    detailsLayout->addStretch(1);
+    detailsLayout->addLayout(paramsLayout);
+
+    // Separator line
+    auto *separator = new QFrame(m_detailsCard);
+    separator->setFrameShape(QFrame::HLine);
+    separator->setStyleSheet(QStringLiteral("background: #5a388f; max-height: 1px; border: none;"));
+    detailsLayout->addWidget(separator);
+
+    // ========================================================================
+    // Leaderboard Section (Integrated inside Details Card)
+    // ========================================================================
+    auto *lbTopLayout = new QHBoxLayout();
+    lbTopLayout->setSpacing(8);
+
+    m_tabGlobalBtn = new QPushButton(QStringLiteral("Глобальный"), m_detailsCard);
+    m_tabGlobalBtn->setCursor(Qt::PointingHandCursor);
+    m_tabGlobalBtn->setStyleSheet(Theme::leaderboardTabActiveStyle());
+    m_tabGlobalBtn->setFixedHeight(28);
+
+    m_tabLocalBtn = new QPushButton(QStringLiteral("Локальный"), m_detailsCard);
+    m_tabLocalBtn->setCursor(Qt::PointingHandCursor);
+    m_tabLocalBtn->setStyleSheet(Theme::leaderboardTabInactiveStyle());
+    m_tabLocalBtn->setFixedHeight(28);
+
+    connect(m_tabGlobalBtn, &QPushButton::clicked, this, [this]() {
+        if (!m_isGlobalTabActive) {
+            AudioManager::instance().playClickSound();
+            handleLeaderboardTabChanged(true);
+        }
+    });
+
+    connect(m_tabLocalBtn, &QPushButton::clicked, this, [this]() {
+        if (m_isGlobalTabActive) {
+            AudioManager::instance().playClickSound();
+            handleLeaderboardTabChanged(false);
+        }
+    });
+
+    lbTopLayout->addWidget(m_tabGlobalBtn);
+    lbTopLayout->addWidget(m_tabLocalBtn);
+    lbTopLayout->addSpacing(12);
+
+    m_leaderboardStatusLabel = new QLabel(m_detailsCard);
+    m_leaderboardStatusLabel->setStyleSheet(Theme::leaderboardStatusLabelStyle());
+    lbTopLayout->addWidget(m_leaderboardStatusLabel);
+
+    lbTopLayout->addStretch(1);
+
+    m_refreshLeaderboardBtn = new QPushButton(QStringLiteral("Обновить"), m_detailsCard);
+    m_refreshLeaderboardBtn->setCursor(Qt::PointingHandCursor);
+    m_refreshLeaderboardBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    m_refreshLeaderboardBtn->setFixedHeight(28);
+    connect(m_refreshLeaderboardBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        refreshCurrentLeaderboard(true);
+    });
+    lbTopLayout->addWidget(m_refreshLeaderboardBtn);
+    detailsLayout->addLayout(lbTopLayout);
+
+    // Table Widget (5 columns: #, Игрок, Счет, Точность, Комбо)
+    m_leaderboardTable = new QTableWidget(0, 5, m_detailsCard);
+    m_leaderboardTable->setStyleSheet(Theme::leaderboardTableStyle());
+    m_leaderboardTable->setHorizontalHeaderLabels({
+        QStringLiteral("#"),
+        QStringLiteral("Игрок"),
+        QStringLiteral("Счет"),
+        QStringLiteral("Точность"),
+        QStringLiteral("Комбо")
+    });
+    m_leaderboardTable->verticalHeader()->setVisible(false);
+    m_leaderboardTable->verticalHeader()->setDefaultSectionSize(26);
+    m_leaderboardTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    m_leaderboardTable->setSelectionMode(QAbstractItemView::NoSelection);
+    m_leaderboardTable->setFocusPolicy(Qt::NoFocus);
+    m_leaderboardTable->setShowGrid(false);
+    m_leaderboardTable->horizontalHeader()->setHighlightSections(false);
+    m_leaderboardTable->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Fixed);
+    m_leaderboardTable->setColumnWidth(0, 36);
+    m_leaderboardTable->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    m_leaderboardTable->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Fixed);
+    m_leaderboardTable->setColumnWidth(2, 100);
+    m_leaderboardTable->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
+    m_leaderboardTable->setColumnWidth(3, 85);
+    m_leaderboardTable->horizontalHeader()->setSectionResizeMode(4, QHeaderView::Fixed);
+    m_leaderboardTable->setColumnWidth(4, 65);
+
+    detailsLayout->addWidget(m_leaderboardTable, 1);
+
+    m_emptyLeaderboardLabel = new QLabel(QStringLiteral("Пока нет рекордов.\nСыграйте эту карту первым!"), m_detailsCard);
+    m_emptyLeaderboardLabel->setAlignment(Qt::AlignCenter);
+    m_emptyLeaderboardLabel->setStyleSheet(Theme::leaderboardEmptyLabelStyle());
+    m_emptyLeaderboardLabel->setVisible(false);
+    detailsLayout->addWidget(m_emptyLeaderboardLabel, 1);
+
+    // User personal best card
+    m_userBestCard = new QFrame(m_detailsCard);
+    m_userBestCard->setStyleSheet(Theme::leaderboardUserBestCardStyle());
+    auto *userBestLayout = new QHBoxLayout(m_userBestCard);
+    userBestLayout->setContentsMargins(12, 6, 12, 6);
+    m_userBestLabel = new QLabel(QStringLiteral("Ваш рекорд: нет данных"), m_userBestCard);
+    m_userBestLabel->setStyleSheet(Theme::leaderboardUserBestLabelStyle());
+    userBestLayout->addWidget(m_userBestLabel);
+    detailsLayout->addWidget(m_userBestCard);
 
     // Play action button at bottom of card
     m_startPlayBtn = new QPushButton(QStringLiteral("Начать игру"), m_detailsCard);
     m_startPlayBtn->setCursor(Qt::PointingHandCursor);
     m_startPlayBtn->setStyleSheet(Theme::successButtonStyle());
-    m_startPlayBtn->setMinimumHeight(46);
+    m_startPlayBtn->setMinimumHeight(44);
     connect(m_startPlayBtn, &QPushButton::clicked, this, [this]() {
         AudioManager::instance().playClickSound();
         int row = m_songListWidget->currentRow();
@@ -288,7 +374,6 @@ void SongSelectWidget::setupUi()
             emit playMapRequested(map);
         }
     });
-
     detailsLayout->addWidget(m_startPlayBtn);
 
     contentLayout->addWidget(m_detailsCard, 1);
@@ -354,10 +439,12 @@ void SongSelectWidget::refreshSongList()
     if (!mapsChanged && m_songListWidget->count() == newMaps.size() && !newMaps.isEmpty()) {
         int curRow = m_songListWidget->currentRow();
         if (curRow >= 0 && curRow < m_loadedBeatmaps.size()) {
+            m_currentSelectedMapHash = m_loadedBeatmaps[curRow].id;
             updateDetailsCard(m_loadedBeatmaps[curRow]);
             if (!AudioManager::instance().isMusicPlaying()) {
                 playPreview(m_loadedBeatmaps[curRow]);
             }
+            refreshCurrentLeaderboard(false);
         }
         return;
     }
@@ -439,6 +526,8 @@ void SongSelectWidget::refreshSongList()
         updateDetailsCard(m_loadedBeatmaps[curRow]);
         playPreview(m_loadedBeatmaps[curRow]);
     } else {
+        m_currentSelectedMapHash.clear();
+        refreshCurrentLeaderboard(false);
         AudioManager::instance().playMenuMusic();
     }
 }
@@ -495,8 +584,10 @@ void SongSelectWidget::selectSongSilently(int row)
     }
 
     const Beatmap &map = m_loadedBeatmaps[row];
+    m_currentSelectedMapHash = map.id;
     updateDetailsCard(map);
     playPreview(map);
+    refreshCurrentLeaderboard(false);
 }
 
 void SongSelectWidget::handleSongSelected(int row)
@@ -505,9 +596,195 @@ void SongSelectWidget::handleSongSelected(int row)
     selectSongSilently(row);
 }
 
+void SongSelectWidget::handleLeaderboardLoaded(const QString &mapHash, const QList<ScoreRecord> &records, bool isGlobal)
+{
+    if (mapHash != m_currentSelectedMapHash) {
+        return;
+    }
+    // На локальной вкладке игнорируем запоздавшие сетевые ответы глобальной вкладки
+    if (!m_isGlobalTabActive && isGlobal) {
+        return;
+    }
+
+    updateLeaderboardTable(records);
+    if (m_leaderboardStatusLabel) {
+        if (isGlobal) {
+            m_leaderboardStatusLabel->setText(QStringLiteral("Глобальные"));
+        } else if (!m_isGlobalTabActive) {
+            m_leaderboardStatusLabel->setText(QStringLiteral("Локальные"));
+        }
+        // На вкладке «Глобальный» при авто-откате к локальным записям (isGlobal == false)
+        // оставляем информационное сообщение об ошибке/статусе из networkError / statusMessage.
+    }
+}
+
+void SongSelectWidget::handleLeaderboardTabChanged(bool globalTab)
+{
+    m_isGlobalTabActive = globalTab;
+    if (m_tabGlobalBtn) {
+        m_tabGlobalBtn->setStyleSheet(m_isGlobalTabActive ? Theme::leaderboardTabActiveStyle() : Theme::leaderboardTabInactiveStyle());
+    }
+    if (m_tabLocalBtn) {
+        m_tabLocalBtn->setStyleSheet(!m_isGlobalTabActive ? Theme::leaderboardTabActiveStyle() : Theme::leaderboardTabInactiveStyle());
+    }
+    refreshCurrentLeaderboard(false);
+}
+
+void SongSelectWidget::refreshCurrentLeaderboard(bool forceNetwork)
+{
+    // Сразу очищаем таблицу прошлой карты, чтобы старые рекорды не оставались на экране
+    if (m_leaderboardTable) {
+        m_leaderboardTable->setRowCount(0);
+        m_leaderboardTable->setVisible(false);
+    }
+
+    if (m_currentSelectedMapHash.isEmpty()) {
+        if (m_emptyLeaderboardLabel) {
+            m_emptyLeaderboardLabel->setText(QStringLiteral("Выберите карту для просмотра рекордов"));
+            m_emptyLeaderboardLabel->setVisible(true);
+        }
+        if (m_userBestLabel) {
+            m_userBestLabel->setText(QStringLiteral("Ваш рекорд: нет данных"));
+        }
+        if (m_leaderboardStatusLabel) {
+            m_leaderboardStatusLabel->clear();
+        }
+        return;
+    }
+
+    if (m_emptyLeaderboardLabel) {
+        m_emptyLeaderboardLabel->setText(QStringLiteral("Загрузка рекордов..."));
+        m_emptyLeaderboardLabel->setVisible(true);
+    }
+    if (m_userBestLabel) {
+        m_userBestLabel->setText(QStringLiteral("Ваш рекорд: загрузка..."));
+    }
+
+    if (m_isGlobalTabActive) {
+        if (m_leaderboardStatusLabel) {
+            m_leaderboardStatusLabel->setText(QStringLiteral("Загрузка..."));
+        }
+        LeaderboardManager::instance().fetchGlobalLeaderboard(m_currentSelectedMapHash, 10, forceNetwork);
+    } else {
+        if (m_leaderboardStatusLabel) {
+            m_leaderboardStatusLabel->setText(QStringLiteral("Локальные"));
+        }
+        LeaderboardManager::instance().fetchLocalLeaderboard(m_currentSelectedMapHash, 10);
+    }
+}
+
+void SongSelectWidget::updateLeaderboardTable(const QList<ScoreRecord> &records)
+{
+    if (!m_leaderboardTable || !m_emptyLeaderboardLabel) {
+        return;
+    }
+
+    if (records.isEmpty()) {
+        m_leaderboardTable->setVisible(false);
+        m_emptyLeaderboardLabel->setText(QStringLiteral("Пока нет рекордов.\nСыграйте эту карту первым!"));
+        m_emptyLeaderboardLabel->setVisible(true);
+    } else {
+        m_emptyLeaderboardLabel->setVisible(false);
+        m_leaderboardTable->setVisible(true);
+
+        int count = qMin(records.size(), 10);
+        m_leaderboardTable->setRowCount(count);
+
+        QString currentUserId = SettingsManager::instance().userId();
+        QString currentNick = SettingsManager::instance().nickname();
+
+        for (int i = 0; i < count; ++i) {
+            const ScoreRecord &rec = records[i];
+            bool isCurrentUser = (!rec.userId.isEmpty() && rec.userId == currentUserId) ||
+                                 (rec.userId.isEmpty() && !currentNick.isEmpty() && rec.nickname == currentNick);
+
+            // Столбец 0: Ранг
+            auto *rankItem = new QTableWidgetItem(QStringLiteral("#%1").arg(i + 1));
+            rankItem->setTextAlignment(Qt::AlignCenter);
+            if (i == 0) {
+                rankItem->setForeground(Theme::Colors::RankGold);
+            } else if (i == 1) {
+                rankItem->setForeground(Theme::Colors::RankSilver);
+            } else if (i == 2) {
+                rankItem->setForeground(Theme::Colors::RankBronze);
+            } else {
+                rankItem->setForeground(Theme::Colors::TextMuted);
+            }
+
+            // Столбец 1: Имя игрока
+            QString nick = rec.nickname.isEmpty() ? QStringLiteral("Аноним") : rec.nickname;
+            auto *playerItem = new QTableWidgetItem(nick);
+            playerItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+            playerItem->setForeground(isCurrentUser ? Theme::Colors::AccentPurpleLight : Theme::Colors::TextPrimary);
+
+            // Столбец 2: Счет
+            auto *scoreItem = new QTableWidgetItem(QLocale(QLocale::Russian).toString(rec.score));
+            scoreItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            scoreItem->setForeground(Theme::Colors::TextPrimary);
+
+            // Столбец 3: Точность и оценка
+            QString accText = QStringLiteral("%1% (%2)").arg(QString::number(rec.accuracy, 'f', 1), rec.rank());
+            auto *accItem = new QTableWidgetItem(accText);
+            accItem->setTextAlignment(Qt::AlignCenter);
+            accItem->setForeground(Theme::Colors::TextSecondary);
+
+            // Столбец 4: Максимальное комбо
+            auto *comboItem = new QTableWidgetItem(QStringLiteral("%1x").arg(rec.maxCombo));
+            comboItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            comboItem->setForeground(Theme::Colors::TextSecondary);
+
+            if (isCurrentUser) {
+                rankItem->setBackground(Theme::Colors::LeaderboardRowHighlight);
+                playerItem->setBackground(Theme::Colors::LeaderboardRowHighlight);
+                scoreItem->setBackground(Theme::Colors::LeaderboardRowHighlight);
+                accItem->setBackground(Theme::Colors::LeaderboardRowHighlight);
+                comboItem->setBackground(Theme::Colors::LeaderboardRowHighlight);
+
+                QFont boldFont = playerItem->font();
+                boldFont.setBold(true);
+                playerItem->setFont(boldFont);
+                scoreItem->setFont(boldFont);
+            }
+
+            m_leaderboardTable->setItem(i, 0, rankItem);
+            m_leaderboardTable->setItem(i, 1, playerItem);
+            m_leaderboardTable->setItem(i, 2, scoreItem);
+            m_leaderboardTable->setItem(i, 3, accItem);
+            m_leaderboardTable->setItem(i, 4, comboItem);
+        }
+    }
+
+    // Обновление карточки персонального рекорда
+    if (m_userBestLabel) {
+        QString currentUserId = SettingsManager::instance().userId();
+        QString currentNick = SettingsManager::instance().nickname();
+        ScoreRecord userRec = LeaderboardManager::findUserRecord(records, currentUserId, currentNick);
+        if (userRec.score > 0) {
+            m_userBestLabel->setText(QStringLiteral("Ваш лучший результат: %1 очков • %2% (%3) • %4x")
+                .arg(QLocale(QLocale::Russian).toString(userRec.score))
+                .arg(QString::number(userRec.accuracy, 'f', 1))
+                .arg(userRec.rank())
+                .arg(userRec.maxCombo));
+        } else {
+            QList<ScoreRecord> localRecs = LeaderboardManager::instance().loadLocalScores(m_currentSelectedMapHash);
+            ScoreRecord localUserRec = LeaderboardManager::findUserRecord(localRecs, currentUserId, currentNick);
+            if (localUserRec.score > 0) {
+                m_userBestLabel->setText(QStringLiteral("Ваш локальный результат: %1 очков • %2% (%3) • %4x")
+                    .arg(QLocale(QLocale::Russian).toString(localUserRec.score))
+                    .arg(QString::number(localUserRec.accuracy, 'f', 1))
+                    .arg(localUserRec.rank())
+                    .arg(localUserRec.maxCombo));
+            } else {
+                m_userBestLabel->setText(QStringLiteral("Ваш рекорд: еще не сыграно"));
+            }
+        }
+    }
+}
+
 void SongSelectWidget::updateDetailsCard(const Beatmap &map)
 {
     m_titleLabel->setText(map.meta.title.isEmpty() ? QStringLiteral("Без названия") : map.meta.title);
+    m_titleLabel->setActive(true);
     m_artistLabel->setText(map.meta.artist.isEmpty() ? QStringLiteral("Неизвестный исполнитель") : map.meta.artist);
     m_mapperLabel->setText(QStringLiteral("Карта: %1").arg(map.meta.mapper.isEmpty() ? QStringLiteral("Аноним") : map.meta.mapper));
 
