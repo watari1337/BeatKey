@@ -131,10 +131,16 @@ CalibrationDialog::CalibrationDialog(QWidget *parent)
 
     setupUi();
 
+    // Ставим фоновую музыку меню на паузу, чтобы не мешать калибровке
+    m_wasMusicPlaying = AudioManager::instance().isMusicPlaying();
+    if (m_wasMusicPlaying) {
+        AudioManager::instance().pauseMusic();
+    }
+
     // Настройка аудиоплеера
     m_player->setAudioOutput(m_audioOutput);
     m_player->setLoops(QMediaPlayer::Infinite);
-    m_audioOutput->setVolume(qBound(0.0, SettingsManager::instance().musicVolume() / 100.0, 1.0));
+    m_audioOutput->setVolume(qBound(0.0f, SettingsManager::instance().effectiveMusicVolume(), 1.0f));
 
     QString beatPath = generate8BitBeatFile();
     if (QFile::exists(beatPath)) {
@@ -156,6 +162,10 @@ CalibrationDialog::~CalibrationDialog()
     }
     if (m_player) {
         m_player->stop();
+        m_player->setSource(QUrl());
+    }
+    if (m_wasMusicPlaying) {
+        AudioManager::instance().resumeMusic();
     }
 }
 
@@ -172,6 +182,7 @@ QString CalibrationDialog::generate8BitBeatFile()
     buffer.resize(sizeof(WavPcmHeader) + dataSize);
 
     auto *header = reinterpret_cast<WavPcmHeader*>(buffer.data());
+    *header = WavPcmHeader{};
     header->chunkSize = static_cast<quint32>(sizeof(WavPcmHeader) - 8 + dataSize);
     header->subchunk2Size = static_cast<quint32>(dataSize);
 
@@ -221,7 +232,7 @@ QString CalibrationDialog::generate8BitBeatFile()
     }
 
     QFile file(filePath);
-    if (file.open(QIODevice::WriteOnly)) {
+    if (file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
         file.write(buffer);
         file.close();
     }

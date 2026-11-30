@@ -28,6 +28,8 @@ int main(int argc, char *argv[])
     }
 
     QApplication a(argc, argv);
+    a.setApplicationName(QStringLiteral("BeatKey"));
+    a.setApplicationVersion(QStringLiteral("0.4"));
 
     // Применяем централизованную тему и стиль приложения
     Theme::applyApplicationStyle(a);

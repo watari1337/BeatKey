@@ -49,6 +49,7 @@ private:
     QTimer *m_syncTimer = nullptr;
     QElapsedTimer m_audioClock;
     qint64 m_lastAudioPos = 0;
+    bool m_wasMusicPlaying = false;
 
     // Визуальное состояние
     qreal m_flashRatio = 0.0;

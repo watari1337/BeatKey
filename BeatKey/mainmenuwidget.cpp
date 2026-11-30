@@ -8,6 +8,7 @@
 #include <QPainter>
 #include <QGraphicsDropShadowEffect>
 #include <QFile>
+#include <QApplication>
 
 MainMenuWidget::MainMenuWidget(QWidget *parent)
     : QWidget(parent)
@@ -154,7 +155,7 @@ void MainMenuWidget::setupUi()
     ));
     refreshProfileInfo();
 
-    auto *versionLabel = new QLabel(QStringLiteral("BeatKey v0.3"), this);
+    auto *versionLabel = new QLabel(QStringLiteral("BeatKey v%1").arg(QApplication::applicationVersion()), this);
     versionLabel->setStyleSheet(QStringLiteral(
         "color: #706a84;"
         "font-family: 'Segoe UI', sans-serif;"
