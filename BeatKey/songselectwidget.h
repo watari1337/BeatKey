@@ -4,11 +4,13 @@
 #include <QWidget>
 #include <QVector>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QListWidget>
 #include <QTableWidget>
 #include <QHeaderView>
 #include <QFrame>
+#include <functional>
 
 #include "beatmap.h"
 #include "scorerecord.h"
@@ -29,8 +31,23 @@ public:
     explicit SongSelectWidget(QWidget *parent = nullptr);
     ~SongSelectWidget() override = default;
 
-    void refreshSongList();
+    void refreshSongList(bool deferPreview = false);
+    void preloadSongs();
     static QString songsDirectory();
+    static QWidget* createSearchColumn(QWidget *parent,
+                                       int minWidth,
+                                       int maxWidth,
+                                       QLineEdit *&outSearchEdit,
+                                       QListWidget *&outListWidget,
+                                       QLabel *&outEmptyLabel);
+    static void applyBeatmapSearchFilter(QListWidget *listWidget,
+                                         const QVector<Beatmap> &beatmaps,
+                                         const QVector<MarqueeLabel*> &titleLabels,
+                                         QLabel *emptyLabel,
+                                         QPushButton *actionBtn,
+                                         QString &lastVisibleBkey,
+                                         const QString &query,
+                                         const std::function<void(int)> &onSelectSilently);
 
 signals:
     void backRequested();
@@ -49,7 +66,11 @@ private slots:
     void refreshCurrentLeaderboard(bool forceNetwork = false);
 
 private:
+    void refreshSongListInternal(bool preloadOnly, bool deferPreview);
+    void scheduleDeferredPreviewAndLeaderboard(const Beatmap &map);
+    void selectSongInternal(int row, bool triggerMediaAndLeaderboard);
     void setupUi();
+    void applySearchFilter();
     void updateDetailsCard(const Beatmap &map);
     void updateEmptyStateVisibility();
     void playPreview(const Beatmap &map);
@@ -66,7 +87,10 @@ private:
     QWidget *m_emptyStateWidget;
 
     // Song List (Left column)
+    QLineEdit *m_searchEdit;
     QListWidget *m_songListWidget;
+    QLabel *m_noSearchResultsLabel;
+    QString m_lastVisibleBkey;
 
     // Details Card with embedded Leaderboard (Right column)
     QFrame *m_detailsCard;

@@ -3,6 +3,7 @@
 #include <QApplication>
 #include <QStyleFactory>
 #include <QLinearGradient>
+#include <QPixmap>
 #include <QProxyStyle>
 #include <QStyleOptionSlider>
 #include <algorithm>
@@ -954,6 +955,352 @@ QString songSelectDetailsCardStyle()
         "  border: 2px solid #7d44cf;"
         "  border-radius: 16px;"
         "}"
+    );
+}
+
+QString calibrationOffsetValueStyle()
+{
+    return QStringLiteral(
+        "background: #241740;"
+        "border: 1px solid #7d44cf;"
+        "border-radius: 8px;"
+        "color: #ffffff;"
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 17px;"
+        "font-weight: bold;"
+    );
+}
+
+QString calibrationTapButtonStyle()
+{
+    return QStringLiteral(
+        "QPushButton {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(38, 24, 68, 230), stop:1 rgba(54, 34, 92, 230));"
+        "  color: #e6d8ff;"
+        "  border: 1.5px solid #7d44cf;"
+        "  border-radius: 10px;"
+        "  padding: 6px 16px;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "  font-size: 13px;"
+        "  font-weight: bold;"
+        "}"
+        "QPushButton:hover {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(52, 34, 90, 245), stop:1 rgba(72, 46, 118, 245));"
+        "  border-color: #00e5ff;"
+        "  color: #ffffff;"
+        "}"
+        "QPushButton:pressed {"
+        "  background: rgba(0, 165, 195, 70);"
+        "  border: 1.5px solid #00e5ff;"
+        "  color: #ffffff;"
+        "}"
+    );
+}
+
+QString calibrationTapActiveButtonStyle()
+{
+    return QStringLiteral(
+        "QPushButton {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(0, 175, 205, 95), stop:1 rgba(125, 68, 207, 130));"
+        "  color: #ffffff;"
+        "  border: 1.5px solid #00e5ff;"
+        "  border-radius: 10px;"
+        "  padding: 6px 16px;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "  font-size: 13px;"
+        "  font-weight: bold;"
+        "}"
+    );
+}
+
+QString calibrationFeedbackNeutralStyle()
+{
+    return QStringLiteral(
+        "color: #a09cb0;"
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 12px;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString calibrationFeedbackShiftStyle()
+{
+    return QStringLiteral(
+        "color: #00e5ff;"
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 12px;"
+        "font-weight: bold;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString calibrationFeedbackSyncStyle()
+{
+    return QStringLiteral(
+        "color: #2ecc71;"
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 12px;"
+        "font-weight: bold;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString calibrationSmallButtonStyle()
+{
+    return QStringLiteral(
+        "QPushButton {"
+        "  background: #2a1f42;"
+        "  color: #bb9af7;"
+        "  border: 1px solid #65439c;"
+        "  border-radius: 8px;"
+        "  padding: 4px 10px;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "  font-size: 12px;"
+        "  font-weight: bold;"
+        "}"
+        "QPushButton:hover {"
+        "  background: #3d2a61;"
+        "  border: 1px solid #a259ff;"
+        "  color: #ffffff;"
+        "}"
+        "QPushButton:pressed {"
+        "  background: #1f1633;"
+        "  border: 1px solid #553388;"
+        "}"
+        "QPushButton:disabled {"
+        "  background: #1d1530;"
+        "  color: #63587d;"
+        "  border: 1px solid #3f2d63;"
+        "}"
+    );
+}
+
+QString calibrationDividerStyle()
+{
+    return QStringLiteral(
+        "background: rgba(125, 68, 207, 90);"
+        "max-height: 1px;"
+        "border: none;"
+    );
+}
+
+QString menuSubtitleStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 12px;"
+        "font-weight: 600;"
+        "letter-spacing: 4px;"
+        "color: #bb9af7;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString menuFooterPlayerStyle()
+{
+    return QStringLiteral(
+        "color: #a09cb0;"
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 13px;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString menuFooterVersionStyle()
+{
+    return QStringLiteral(
+        "color: #706a84;"
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 12px;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString searchLineEditStyle()
+{
+    return QStringLiteral(
+        "QLineEdit {"
+        "  background: rgba(28, 20, 48, 210);"
+        "  color: #ffffff;"
+        "  border: 1px solid #5a388f;"
+        "  border-radius: 10px;"
+        "  padding: 6px 10px;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "  font-size: 13px;"
+        "}"
+        "QLineEdit:focus {"
+        "  border: 1.5px solid #a259ff;"
+        "  background: rgba(34, 24, 58, 235);"
+        "}"
+    );
+}
+
+QString emptySearchLabelStyle()
+{
+    return QStringLiteral(
+        "QLabel {"
+        "  background: rgba(28, 20, 48, 180);"
+        "  border: 1px solid #5a388f;"
+        "  border-radius: 12px;"
+        "  color: #a09cb0;"
+        "  font-family: 'Segoe UI', sans-serif;"
+        "  font-size: 14px;"
+        "  padding: 20px;"
+        "}"
+    );
+}
+
+QIcon createSearchIcon()
+{
+    QPixmap pm(32, 32);
+    pm.fill(Qt::transparent);
+
+    QPainter p(&pm);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.setPen(QPen(Colors::AccentPurpleLight, 2.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QPointF(13.0, 13.0), 7.5, 7.5);
+    p.drawLine(QPointF(18.8, 18.8), QPointF(26.5, 26.5));
+    p.end();
+
+    QIcon icon;
+    icon.addPixmap(pm);
+    return icon;
+}
+
+QString resultsGlassCardStyle()
+{
+    return QStringLiteral(
+        "QWidget#resultsGlassCard {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 rgba(24, 15, 46, 222), stop:1 rgba(36, 20, 66, 212));"
+        "  border: 1.5px solid rgba(162, 89, 255, 150);"
+        "  border-radius: 20px;"
+        "}"
+    );
+}
+
+QString resultsHeroPanelStyle()
+{
+    return QStringLiteral(
+        "QWidget#resultsHeroPanel {"
+        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 rgba(46, 26, 86, 175), stop:1 rgba(30, 18, 56, 165));"
+        "  border: 1px solid rgba(187, 154, 247, 110);"
+        "  border-radius: 14px;"
+        "}"
+    );
+}
+
+QString resultsStatTileStyle(const QColor &accentColor)
+{
+    return QStringLiteral(
+        "QWidget#resultsStatTile {"
+        "  background: rgba(20, 12, 38, 195);"
+        "  border: 1px solid rgba(%1, %2, %3, 120);"
+        "  border-left: 4px solid rgb(%1, %2, %3);"
+        "  border-radius: 12px;"
+        "}"
+    ).arg(accentColor.red()).arg(accentColor.green()).arg(accentColor.blue());
+}
+
+QString resultsTitleStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 30px;"
+        "font-weight: 800;"
+        "color: #ffffff;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString resultsSubtitleStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 14px;"
+        "color: #c2b8d8;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString resultsClearBadgeStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 12px;"
+        "font-weight: bold;"
+        "letter-spacing: 1px;"
+        "color: #7df9c2;"
+        "background: rgba(24, 92, 68, 145);"
+        "border: 1px solid rgba(46, 230, 138, 175);"
+        "border-radius: 12px;"
+        "padding: 4px 14px;"
+    );
+}
+
+QString resultsCaptionStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 11px;"
+        "font-weight: 700;"
+        "letter-spacing: 1px;"
+        "color: #9e96b8;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString resultsScoreValueStyle()
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 44px;"
+        "font-weight: 900;"
+        "color: #ffffff;"
+        "background: transparent;"
+        "border: none;"
+    );
+}
+
+QString resultsMetricValueStyle(const QColor &color)
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 26px;"
+        "font-weight: 800;"
+        "color: %1;"
+        "background: transparent;"
+        "border: none;"
+    ).arg(color.name());
+}
+
+QString resultsJudgmentValueStyle(const QColor &color)
+{
+    return QStringLiteral(
+        "font-family: 'Segoe UI', sans-serif;"
+        "font-size: 24px;"
+        "font-weight: 800;"
+        "color: %1;"
+        "background: transparent;"
+        "border: none;"
+    ).arg(color.name());
+}
+
+QString resultsCoverFrameStyle()
+{
+    return QStringLiteral(
+        "background: rgba(20, 12, 38, 220);"
+        "border: 1.5px solid rgba(162, 89, 255, 160);"
+        "border-radius: 12px;"
     );
 }
 

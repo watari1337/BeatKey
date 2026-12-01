@@ -10,7 +10,6 @@
 #include <QGridLayout>
 #include <QScrollArea>
 #include <QKeyEvent>
-#include <QMessageBox>
 #include <QDialog>
 #include <QGraphicsDropShadowEffect>
 #include <QPainter>
@@ -431,7 +430,7 @@ void SettingsWidget::setupUi()
         vbox->setSpacing(12);
 
         auto *hbox = new QHBoxLayout();
-        auto *desc = new QLabel(QStringLiteral("Смещение задержки (Audio Offset):"), calibContent);
+        auto *desc = new QLabel(QStringLiteral("Смещение аудио:"), calibContent);
 
         m_offsetSpinBox = new QSpinBox(calibContent);
         m_offsetSpinBox->setRange(SettingsManager::MIN_AUDIO_OFFSET_MS, SettingsManager::MAX_AUDIO_OFFSET_MS);
@@ -475,7 +474,7 @@ void SettingsWidget::setupUi()
         hbox->addWidget(plus10Btn);
         hbox->addStretch(1);
 
-        m_autoCalibBtn = new QPushButton(QStringLiteral("Запустить автокалибровку задержки (10 ударов)"), calibContent);
+        m_autoCalibBtn = new QPushButton(QStringLiteral("Запустить автокалибровку задержки"), calibContent);
         m_autoCalibBtn->setCursor(Qt::PointingHandCursor);
         m_autoCalibBtn->setStyleSheet(Theme::primaryButtonStyle());
         connect(m_autoCalibBtn, &QPushButton::clicked, this, &SettingsWidget::startAutoCalibration);
@@ -527,10 +526,7 @@ void SettingsWidget::setupUi()
     m_resetBtn = new QPushButton(QStringLiteral("Сбросить по умолчанию"), this);
     m_resetBtn->setCursor(Qt::PointingHandCursor);
     m_resetBtn->setStyleSheet(Theme::secondaryButtonStyle());
-    connect(m_resetBtn, &QPushButton::clicked, this, [this]() {
-        AudioManager::instance().playClickSound();
-        resetDefaults();
-    });
+    connect(m_resetBtn, &QPushButton::clicked, this, &SettingsWidget::resetDefaults);
 
     m_resetRecordsBtn = new QPushButton(QStringLiteral("Сбросить локальные рекорды"), this);
     m_resetRecordsBtn->setCursor(Qt::PointingHandCursor);
@@ -597,10 +593,10 @@ void SettingsWidget::loadFromSettingsManager()
 
 void SettingsWidget::resetDefaults()
 {
-    auto reply = QMessageBox::question(this, QStringLiteral("Сброс настроек"),
-                                       QStringLiteral("Вы действительно хотите сбросить все параметры к значениям по умолчанию?"),
-                                       QMessageBox::Yes | QMessageBox::No);
-    if (reply == QMessageBox::Yes) {
+    if (showConfirmStep(QStringLiteral("Сброс настроек"),
+                        QStringLiteral("Вы действительно хотите сбросить\nвсе параметры к значениям по умолчанию?"),
+                        QStringLiteral("Да, сбросить"),
+                        1)) {
         SettingsManager::instance().resetToDefaults();
         loadFromSettingsManager();
     }

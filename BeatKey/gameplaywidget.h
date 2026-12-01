@@ -13,6 +13,9 @@
 #include "beatmap.h"
 #include "gameresult.h"
 
+class InGamePauseOverlay;
+class InGameFailOverlay;
+
 /**
  * @brief NoteRenderObject представляет визуальные и геометрические параметры летящей ноты.
  */
@@ -76,6 +79,12 @@ public:
      * @brief Остановить игровой процесс и сбросить состояние.
      */
     void stopGame();
+
+    void handlePauseResumeReady();
+    void handlePauseRestartReady();
+    void handlePauseExitRequested();
+    void handleFailRestartReady();
+    void handleFailExitRequested();
 
     /**
      * @brief Единая функция, возвращающая объект отображаемой прямоугольной ноты.
@@ -195,6 +204,8 @@ private:
 
     // Всплывающие оценки точности
     QList<FloatingJudgment> m_floatingJudgments;
+    InGamePauseOverlay *m_pauseOverlay = nullptr;
+    InGameFailOverlay *m_failOverlay = nullptr;
 };
 
 #endif // GAMEPLAYWIDGET_H

@@ -4,6 +4,7 @@
 #include <QWidget>
 #include <QVector>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QListWidget>
 #include <QFrame>
@@ -26,7 +27,8 @@ public:
     explicit EditorHubWidget(QWidget *parent = nullptr);
     ~EditorHubWidget() override = default;
 
-    void refreshMapList();
+    void refreshMapList(bool deferPreview = false);
+    void preloadMaps();
 
 signals:
     void backRequested();
@@ -44,7 +46,11 @@ private slots:
     void selectMapSilently(int row);
 
 private:
+    void refreshMapListInternal(bool preloadOnly, bool deferPreview);
+    void scheduleDeferredPreview(const Beatmap &map);
+    void selectMapInternal(int row, bool triggerMedia);
     void setupUi();
+    void applySearchFilter();
     void updateDetailsCard(const Beatmap &map);
     void updateEmptyStateVisibility();
     void playPreview(const Beatmap &map);
@@ -61,7 +67,10 @@ private:
     QWidget *m_emptyStateWidget;
 
     // Map List (Left column)
+    QLineEdit *m_searchEdit;
     QListWidget *m_mapListWidget;
+    QLabel *m_noSearchResultsLabel;
+    QString m_lastVisibleBkey;
 
     // Large Details Card (Right column)
     QFrame *m_detailsCard;

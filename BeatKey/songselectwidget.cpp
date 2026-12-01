@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QFile>
 #include <QCoreApplication>
+#include <QTimer>
 
 QString SongSelectWidget::songsDirectory()
 {
@@ -34,7 +35,9 @@ SongSelectWidget::SongSelectWidget(QWidget *parent)
     , m_importFolderBtn(nullptr)
     , m_contentContainer(nullptr)
     , m_emptyStateWidget(nullptr)
+    , m_searchEdit(nullptr)
     , m_songListWidget(nullptr)
+    , m_noSearchResultsLabel(nullptr)
     , m_detailsCard(nullptr)
     , m_coverArtLabel(nullptr)
     , m_titleLabel(nullptr)
@@ -85,7 +88,7 @@ void SongSelectWidget::paintEvent(QPaintEvent *event)
 void SongSelectWidget::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    refreshSongList();
+    refreshSongList(true);
 }
 
 void SongSelectWidget::setupUi()
@@ -138,11 +141,14 @@ void SongSelectWidget::setupUi()
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->setSpacing(25);
 
-    // 1. Song List (Left column)
-    m_songListWidget = new QListWidget(m_contentContainer);
-    m_songListWidget->setMinimumWidth(340);
-    m_songListWidget->setMaximumWidth(420);
-    m_songListWidget->setStyleSheet(Theme::songSelectListStyle());
+    // 1. Song Search & List (Left column)
+    QWidget *leftColumnWidget = createSearchColumn(
+        m_contentContainer, 340, 420,
+        m_searchEdit, m_songListWidget, m_noSearchResultsLabel
+    );
+    connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString &) {
+        applySearchFilter();
+    });
     connect(m_songListWidget, &QListWidget::currentRowChanged,
             this, &SongSelectWidget::handleSongSelected);
     connect(m_songListWidget, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
@@ -156,7 +162,7 @@ void SongSelectWidget::setupUi()
         }
     });
 
-    contentLayout->addWidget(m_songListWidget);
+    contentLayout->addWidget(leftColumnWidget);
 
     // 2. Large Colored Details Card with embedded Leaderboard (Right column)
     m_detailsCard = new QFrame(m_contentContainer);
@@ -419,7 +425,33 @@ void SongSelectWidget::setupUi()
     mainLayout->addWidget(m_emptyStateWidget, 1);
 }
 
-void SongSelectWidget::refreshSongList()
+void SongSelectWidget::preloadSongs()
+{
+    refreshSongListInternal(true, false);
+}
+
+void SongSelectWidget::refreshSongList(bool deferPreview)
+{
+    refreshSongListInternal(false, deferPreview);
+}
+
+void SongSelectWidget::scheduleDeferredPreviewAndLeaderboard(const Beatmap &map)
+{
+    const QString scheduledHash = map.id;
+    const Beatmap scheduledMap = map;
+    QTimer::singleShot(220, this, [this, scheduledHash, scheduledMap]() {
+        if (!isVisible() || m_currentSelectedMapHash != scheduledHash) {
+            return;
+        }
+        if (!AudioManager::instance().isMusicPlaying() ||
+            AudioManager::instance().currentTrackSource() != scheduledMap.extractedAudioPath) {
+            playPreview(scheduledMap);
+        }
+        refreshCurrentLeaderboard(false);
+    });
+}
+
+void SongSelectWidget::refreshSongListInternal(bool preloadOnly, bool deferPreview)
 {
     QString targetDir = songsDirectory();
 
@@ -438,16 +470,28 @@ void SongSelectWidget::refreshSongList()
     }
 
     if (!mapsChanged && m_songListWidget->count() == newMaps.size() && !newMaps.isEmpty()) {
+        if (m_searchEdit && !m_searchEdit->text().trimmed().isEmpty()) {
+            applySearchFilter();
+        }
         int curRow = m_songListWidget->currentRow();
         if (curRow >= 0 && curRow < m_loadedBeatmaps.size()) {
             const Beatmap &map = m_loadedBeatmaps[curRow];
-            m_currentSelectedMapHash = map.id;
-            updateDetailsCard(map);
-            if (!AudioManager::instance().isMusicPlaying() ||
-                AudioManager::instance().currentTrackSource() != map.extractedAudioPath) {
-                playPreview(map);
+            if (m_currentSelectedMapHash != map.id) {
+                m_currentSelectedMapHash = map.id;
+                m_lastVisibleBkey = map.bkeyFilePath;
+                updateDetailsCard(map);
             }
-            refreshCurrentLeaderboard(false);
+            if (!preloadOnly) {
+                if (deferPreview) {
+                    scheduleDeferredPreviewAndLeaderboard(map);
+                } else {
+                    if (!AudioManager::instance().isMusicPlaying() ||
+                        AudioManager::instance().currentTrackSource() != map.extractedAudioPath) {
+                        playPreview(map);
+                    }
+                    refreshCurrentLeaderboard(false);
+                }
+            }
         }
         return;
     }
@@ -517,22 +561,160 @@ void SongSelectWidget::refreshSongList()
                 }
             }
             m_songListWidget->setCurrentRow(targetRow);
-            selectSongSilently(targetRow);
+            selectSongInternal(targetRow, false);
         }
     }
 
     updateEmptyStateVisibility();
+    applySearchFilter();
 
     if (!m_loadedBeatmaps.isEmpty()) {
         int curRow = m_songListWidget->currentRow();
-        if (curRow < 0 || curRow >= m_loadedBeatmaps.size()) curRow = 0;
-        updateDetailsCard(m_loadedBeatmaps[curRow]);
-        playPreview(m_loadedBeatmaps[curRow]);
+        if (curRow >= 0 && curRow < m_loadedBeatmaps.size()) {
+            const Beatmap &map = m_loadedBeatmaps[curRow];
+            m_currentSelectedMapHash = map.id;
+            updateDetailsCard(map);
+            if (!preloadOnly) {
+                if (deferPreview) {
+                    scheduleDeferredPreviewAndLeaderboard(map);
+                } else {
+                    playPreview(map);
+                    refreshCurrentLeaderboard(false);
+                }
+            }
+        }
     } else {
         m_currentSelectedMapHash.clear();
-        refreshCurrentLeaderboard(false);
-        AudioManager::instance().playMenuMusic();
+        if (!preloadOnly) {
+            refreshCurrentLeaderboard(false);
+            AudioManager::instance().playMenuMusic();
+        }
     }
+}
+
+QWidget* SongSelectWidget::createSearchColumn(QWidget *parent,
+                                              int minWidth,
+                                              int maxWidth,
+                                              QLineEdit *&outSearchEdit,
+                                              QListWidget *&outListWidget,
+                                              QLabel *&outEmptyLabel)
+{
+    auto *colWidget = new QWidget(parent);
+    colWidget->setStyleSheet(QStringLiteral("background: transparent;"));
+    colWidget->setMinimumWidth(minWidth);
+    colWidget->setMaximumWidth(maxWidth);
+
+    auto *colLayout = new QVBoxLayout(colWidget);
+    colLayout->setContentsMargins(0, 0, 0, 0);
+    colLayout->setSpacing(10);
+
+    outSearchEdit = new QLineEdit(colWidget);
+    outSearchEdit->setPlaceholderText(QStringLiteral("Поиск: название, исполнитель, автор..."));
+    outSearchEdit->setClearButtonEnabled(true);
+    outSearchEdit->setFixedHeight(38);
+    outSearchEdit->setStyleSheet(Theme::searchLineEditStyle());
+    outSearchEdit->addAction(Theme::createSearchIcon(), QLineEdit::LeadingPosition);
+
+    outListWidget = new QListWidget(colWidget);
+    outListWidget->setStyleSheet(Theme::songSelectListStyle());
+
+    outEmptyLabel = new QLabel(QStringLiteral("Ничего не найдено"), colWidget);
+    outEmptyLabel->setAlignment(Qt::AlignCenter);
+    outEmptyLabel->setStyleSheet(Theme::emptySearchLabelStyle());
+    outEmptyLabel->setVisible(false);
+
+    colLayout->addWidget(outSearchEdit);
+    colLayout->addWidget(outListWidget, 1);
+    colLayout->addWidget(outEmptyLabel, 1);
+    return colWidget;
+}
+
+void SongSelectWidget::applyBeatmapSearchFilter(QListWidget *listWidget,
+                                                const QVector<Beatmap> &beatmaps,
+                                                const QVector<MarqueeLabel*> &titleLabels,
+                                                QLabel *emptyLabel,
+                                                QPushButton *actionBtn,
+                                                QString &lastVisibleBkey,
+                                                const QString &query,
+                                                const std::function<void(int)> &onSelectSilently)
+{
+    if (!listWidget) {
+        return;
+    }
+
+    int visibleCount = 0;
+    int firstVisibleRow = -1;
+    int preferredRow = -1;
+
+    for (int i = 0; i < listWidget->count() && i < beatmaps.size(); ++i) {
+        QListWidgetItem *item = listWidget->item(i);
+        const bool matches = beatmaps[i].matchesSearchQuery(query);
+        if (item) {
+            item->setHidden(!matches);
+        }
+        if (matches) {
+            if (firstVisibleRow < 0) {
+                firstVisibleRow = i;
+            }
+            if (!lastVisibleBkey.isEmpty() && beatmaps[i].bkeyFilePath == lastVisibleBkey) {
+                preferredRow = i;
+            }
+            ++visibleCount;
+        }
+    }
+
+    const bool hasMatches = (visibleCount > 0);
+    listWidget->setVisible(hasMatches);
+    if (emptyLabel) {
+        emptyLabel->setVisible(!hasMatches);
+    }
+    if (actionBtn) {
+        actionBtn->setEnabled(hasMatches);
+    }
+
+    if (!hasMatches) {
+        const QSignalBlocker blocker(listWidget);
+        listWidget->setCurrentRow(-1);
+        for (MarqueeLabel *lbl : titleLabels) {
+            if (lbl) {
+                lbl->setActive(false);
+            }
+        }
+        return;
+    }
+
+    int curRow = listWidget->currentRow();
+    bool curRowVisible = (curRow >= 0 && curRow < listWidget->count() &&
+                          listWidget->item(curRow) && !listWidget->item(curRow)->isHidden());
+
+    if (!curRowVisible) {
+        int targetRow = (preferredRow >= 0) ? preferredRow : firstVisibleRow;
+        const QSignalBlocker blocker(listWidget);
+        listWidget->setCurrentRow(targetRow);
+        if (onSelectSilently) {
+            onSelectSilently(targetRow);
+        }
+    } else {
+        for (int i = 0; i < titleLabels.size(); ++i) {
+            if (titleLabels[i]) {
+                titleLabels[i]->setActive(i == curRow);
+            }
+        }
+    }
+}
+
+void SongSelectWidget::applySearchFilter()
+{
+    applyBeatmapSearchFilter(
+        m_songListWidget,
+        m_loadedBeatmaps,
+        m_cardTitleLabels,
+        m_noSearchResultsLabel,
+        m_startPlayBtn,
+        m_lastVisibleBkey,
+        m_searchEdit ? m_searchEdit->text() : QString(),
+        [this](int row) { selectSongSilently(row); }
+    );
 }
 
 void SongSelectWidget::updateEmptyStateVisibility()
@@ -578,6 +760,11 @@ void SongSelectWidget::playPreview(const Beatmap &map)
 
 void SongSelectWidget::selectSongSilently(int row)
 {
+    selectSongInternal(row, true);
+}
+
+void SongSelectWidget::selectSongInternal(int row, bool triggerMediaAndLeaderboard)
+{
     if (row < 0 || row >= m_loadedBeatmaps.size()) return;
 
     for (int i = 0; i < m_cardTitleLabels.size(); ++i) {
@@ -587,10 +774,13 @@ void SongSelectWidget::selectSongSilently(int row)
     }
 
     const Beatmap &map = m_loadedBeatmaps[row];
+    m_lastVisibleBkey = map.bkeyFilePath;
     m_currentSelectedMapHash = map.id;
     updateDetailsCard(map);
-    playPreview(map);
-    refreshCurrentLeaderboard(false);
+    if (triggerMediaAndLeaderboard) {
+        playPreview(map);
+        refreshCurrentLeaderboard(false);
+    }
 }
 
 void SongSelectWidget::handleSongSelected(int row)

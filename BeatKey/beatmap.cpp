@@ -4,6 +4,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <algorithm>
 
 // ===========================================================================
@@ -236,4 +237,42 @@ QString Beatmap::formattedDuration() const
     int min = totalSec / 60;
     int sec = totalSec % 60;
     return QStringLiteral("%1:%2").arg(min).arg(sec, 2, 10, QChar('0'));
+}
+
+static QString normalizeSearchText(QString text)
+{
+    text = text.toLower();
+    text.replace(QChar(0x0451), QChar(0x0435)); // е и ё считаются эквивалентными
+    return text;
+}
+
+bool Beatmap::matchesSearchQuery(const QString &query) const
+{
+    const QString trimmed = query.trimmed();
+    if (trimmed.isEmpty()) {
+        return true;
+    }
+
+    const QString canonicalDiff = meta.difficultyName.isEmpty()
+        ? BeatmapDifficulties::DEFAULT_DIFFICULTY
+        : BeatmapDifficulties::canonicalDifficulty(meta.difficultyName);
+
+    const QString haystack = normalizeSearchText(
+        meta.title + QLatin1Char(' ') +
+        meta.artist + QLatin1Char(' ') +
+        meta.mapper + QLatin1Char(' ') +
+        meta.difficultyName + QLatin1Char(' ') +
+        canonicalDiff
+    );
+
+    const QString normalizedQuery = normalizeSearchText(trimmed);
+    const QStringList tokens = normalizedQuery.split(
+        QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+
+    for (const QString &token : tokens) {
+        if (!haystack.contains(token)) {
+            return false;
+        }
+    }
+    return true;
 }

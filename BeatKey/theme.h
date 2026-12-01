@@ -3,6 +3,7 @@
 
 #include <QString>
 #include <QColor>
+#include <QIcon>
 #include <QPalette>
 #include <QPainter>
 #include <QRect>
@@ -65,6 +66,50 @@ namespace Colors {
     inline const QColor RankSilver{189, 195, 199}; // #bdc3c7
     inline const QColor RankBronze{230, 126, 34};  // #e67e22
     inline const QColor LeaderboardRowHighlight{125, 68, 207, 45};
+
+    // Main menu & Calibration palette
+    inline const QColor MenuBackdropOverlay{14, 10, 24, 180};
+    inline const QColor MenuGlassBgIdle{36, 20, 66, 95};
+    inline const QColor MenuGlassBgHover{96, 48, 175, 185};
+    inline const QColor MenuGlassSweepStart{162, 89, 255, 165};
+    inline const QColor MenuGlassSweepEnd{212, 130, 255, 125};
+    inline const QColor MenuGlassBorderIdle{195, 165, 248, 185};
+    inline const QColor MenuGlassBorderHover{242, 224, 255, 245};
+    inline const QColor MenuGlassGlow{168, 96, 255};
+    inline const QColor MenuGlassTextIdle{236, 224, 255};
+    inline const QColor MenuGlassTextHover{255, 255, 255};
+
+    inline const QColor MenuStartupFlashCore{242, 232, 255, 92};
+    inline const QColor MenuStartupFlashEdge{210, 185, 255, 36};
+    inline const QColor MenuLogoGlow{186, 122, 255, 115};
+    inline const QColor MenuLogoGlintCore{255, 246, 255, 150};
+
+    inline const QColor MenuRedGlassBgIdle{115, 24, 52, 145};
+    inline const QColor MenuRedGlassBgHover{195, 44, 82, 225};
+    inline const QColor MenuRedSweepStart{235, 68, 106, 175};
+    inline const QColor MenuRedSweepEnd{255, 115, 142, 130};
+    inline const QColor MenuRedBorderIdle{238, 102, 134, 205};
+    inline const QColor MenuRedBorderHover{255, 182, 198, 250};
+    inline const QColor MenuRedGlow{255, 78, 116};
+    inline const QColor MenuRedTextIdle{255, 226, 234};
+
+    inline const QColor MenuExitFadeOverlay{6, 4, 12};
+
+    inline const QColor ResultsBackdropOverlay{14, 9, 26, 212};
+    inline const QColor RankSS{255, 223, 40};
+    inline const QColor RankS{46, 230, 138};
+    inline const QColor RankA{176, 108, 255};
+    inline const QColor RankB{45, 200, 255};
+    inline const QColor RankC{255, 165, 46};
+    inline const QColor RankFail{255, 85, 119};
+    inline const QColor RankGlintCore{255, 250, 255, 165};
+
+    inline const QColor BeatBlue{0, 229, 255};          // #00e5ff
+    inline const QColor BeatOrange{255, 145, 36};       // #ff9124
+    inline const QColor SquareRestBg{34, 22, 59};       // #22163b
+    inline const QColor SquareRestBorder{107, 64, 176}; // #6b40b0
+    inline const QColor SquareRestDiamond{125, 68, 207};
+    inline const QColor DotInactiveBg{64, 45, 96};
 }
 
     /*namespace Colors {
@@ -190,6 +235,32 @@ namespace Colors {
     QString leaderboardUserBestLabelStyle();
     QString songSelectListStyle();
     QString songSelectDetailsCardStyle();
+    QString calibrationOffsetValueStyle();
+    QString calibrationTapButtonStyle();
+    QString calibrationTapActiveButtonStyle();
+    QString calibrationFeedbackNeutralStyle();
+    QString calibrationFeedbackShiftStyle();
+    QString calibrationFeedbackSyncStyle();
+    QString calibrationSmallButtonStyle();
+    QString calibrationDividerStyle();
+    QString menuSubtitleStyle();
+    QString menuFooterPlayerStyle();
+    QString menuFooterVersionStyle();
+    QString searchLineEditStyle();
+    QString emptySearchLabelStyle();
+    QIcon createSearchIcon();
+
+    QString resultsGlassCardStyle();
+    QString resultsHeroPanelStyle();
+    QString resultsStatTileStyle(const QColor &accentColor);
+    QString resultsTitleStyle();
+    QString resultsSubtitleStyle();
+    QString resultsClearBadgeStyle();
+    QString resultsCaptionStyle();
+    QString resultsScoreValueStyle();
+    QString resultsMetricValueStyle(const QColor &color);
+    QString resultsJudgmentValueStyle(const QColor &color);
+    QString resultsCoverFrameStyle();
 }
 
 /**

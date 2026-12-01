@@ -15,6 +15,8 @@
 #include <QPushButton>
 #include <QSlider>
 #include <QGraphicsDropShadowEffect>
+#include <QVariantAnimation>
+#include <QEasingCurve>
 #include <QDir>
 #include <QFile>
 #include <QCoreApplication>
@@ -22,97 +24,205 @@
 #include <algorithm>
 
 // ============================================================================
-// InGamePauseDialog Implementation
+// AnimatedGameplayOverlay: единый базовый оверлей с плавной анимацией и затемнением
 // ============================================================================
-class InGamePauseDialog : public QDialog
+class AnimatedGameplayOverlay : public QWidget
 {
 public:
-    enum Action { ActionResume, ActionRestart, ActionExit };
+    enum Mode { Mode_Opening, Mode_ClosingResume, Mode_ClosingRestart };
 
-    explicit InGamePauseDialog(GameplayWidget *gameplay, QWidget *parent = nullptr)
-        : QDialog(parent)
+    explicit AnimatedGameplayOverlay(GameplayWidget *gameplay)
+        : QWidget(gameplay)
         , m_gameplay(gameplay)
-        , m_action(ActionResume)
-        , m_isDraggingBgSlider(false)
-        , m_centerCard(nullptr)
-        , m_bgCard(nullptr)
-        , m_previewTimer(new QTimer(this))
+        , m_mode(Mode_Opening)
+        , m_isClosing(false)
+        , m_suppressBackdrop(false)
+        , m_suppressBackdropPaint(false)
+        , m_animProgress(0.0)
+        , m_anim(new QVariantAnimation(this))
     {
-        setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-        setAttribute(Qt::WA_TranslucentBackground);
-        setModal(true);
+        setFocusPolicy(Qt::StrongFocus);
+        setAttribute(Qt::WA_NoSystemBackground, true);
+        hide();
 
-        m_previewTimer->setSingleShot(true);
-        connect(m_previewTimer, &QTimer::timeout, this, [this]() {
-            setBgPreviewMode(false);
+        m_anim->setEasingCurve(QEasingCurve::OutCubic);
+        connect(m_anim, &QVariantAnimation::valueChanged, this, [this](const QVariant &v) {
+            m_animProgress = qBound(0.0, v.toReal(), 1.0);
+            update();
         });
-
-        if (m_gameplay) {
-            m_gameplay->installEventFilter(this);
-        }
-
-        buildUi();
+        connect(m_anim, &QVariantAnimation::finished, this, [this]() {
+            m_cardsLayerShot = QPixmap();
+            if (m_mode == Mode_Opening) {
+                setCardsVisible(true);
+                setFocus();
+                update();
+            } else {
+                onClosingFinished(m_mode);
+            }
+        });
     }
 
-    ~InGamePauseDialog() override
+    void openAnimated(int durationMs = 180)
     {
-        if (m_gameplay) {
-            m_gameplay->removeEventFilter(this);
-        }
-    }
+        if (!m_gameplay) return;
+        m_isClosing = false;
+        m_mode = Mode_Opening;
+        setGeometry(m_gameplay->rect());
+        updatePositions();
+        show();
+        raise();
+        setFocus();
 
-    Action chosenAction() const { return m_action; }
+        captureCardsSnapshot();
+        setCardsVisible(false);
+
+        m_anim->stop();
+        m_animProgress = 0.0;
+        m_anim->setDuration(durationMs);
+        m_anim->setStartValue(0.0);
+        m_anim->setEndValue(1.0);
+        m_anim->start();
+    }
 
 protected:
-    void showEvent(QShowEvent *event) override
-    {
-        QDialog::showEvent(event);
-        syncGeometryWithGameplay();
-    }
-
     void resizeEvent(QResizeEvent *event) override
     {
-        QDialog::resizeEvent(event);
+        QWidget::resizeEvent(event);
         updatePositions();
-    }
-
-    bool eventFilter(QObject *watched, QEvent *event) override
-    {
-        if (watched == m_gameplay && event->type() == QEvent::Resize) {
-            syncGeometryWithGameplay();
+        if (m_anim->state() == QAbstractAnimation::Running) {
+            m_cardsLayerShot = QPixmap();
         }
-        return QDialog::eventFilter(watched, event);
     }
 
     void paintEvent(QPaintEvent *event) override
     {
         Q_UNUSED(event);
-        if (!m_isDraggingBgSlider) {
-            QPainter p(this);
-            p.fillRect(rect(), Theme::Colors::PauseOverlayDim);
+        if (m_suppressBackdrop) {
+            return;
+        }
+
+        QPainter p(this);
+        p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+        const qreal t = qBound(0.0, m_animProgress, 1.0);
+
+        if (!m_suppressBackdropPaint) {
+            if (m_mode == Mode_ClosingRestart) {
+                // Плавно переходим от затемнения паузы/поражения к стартовому затемнению игры (10,6,20,110)
+                const int r = qRound(10.0 + (Theme::Colors::PauseOverlayDim.red()   - 10.0) * t);
+                const int g = qRound(6.0  + (Theme::Colors::PauseOverlayDim.green() - 6.0)  * t);
+                const int b = qRound(20.0 + (Theme::Colors::PauseOverlayDim.blue()  - 20.0) * t);
+                const int a = qRound(110.0 + (Theme::Colors::PauseOverlayDim.alpha() - 110.0) * t);
+                p.fillRect(rect(), QColor(r, g, b, a));
+            } else if (m_mode == Mode_ClosingResume) {
+                // Плавно переходим к уровню затемнения обратного отсчета CountdownOverlayDim
+                const QColor &from = Theme::Colors::PauseOverlayDim;
+                const QColor &to   = Theme::Colors::CountdownOverlayDim;
+                const int r = qRound(to.red()   + (from.red()   - to.red())   * t);
+                const int g = qRound(to.green() + (from.green() - to.green()) * t);
+                const int b = qRound(to.blue()  + (from.blue()  - to.blue())  * t);
+                const int a = qRound(to.alpha() + (from.alpha() - to.alpha()) * t);
+                p.fillRect(rect(), QColor(r, g, b, a));
+            } else {
+                QColor dim = Theme::Colors::PauseOverlayDim;
+                dim.setAlpha(qRound(dim.alpha() * t));
+                p.fillRect(rect(), dim);
+            }
+        }
+
+        if (!m_cardsLayerShot.isNull()) {
+            const qreal slideY = 18.0 * (1.0 - t);
+            p.setOpacity(t);
+            p.drawPixmap(QPointF(0.0, slideY), m_cardsLayerShot);
         }
     }
 
+    void beginClose(Mode mode, int durationMs)
+    {
+        if (m_isClosing) {
+            return;
+        }
+        m_isClosing = true;
+        m_mode = mode;
+
+        if (m_cardsLayerShot.isNull()) {
+            captureCardsSnapshot();
+        }
+        setCardsVisible(false);
+
+        m_anim->stop();
+        m_anim->setDuration(durationMs);
+        m_anim->setStartValue(m_animProgress);
+        m_anim->setEndValue(0.0);
+        m_anim->start();
+    }
+
+    void captureCardsSnapshot()
+    {
+        setCardsVisible(true);
+        updatePositions();
+
+        const qreal dpr = devicePixelRatioF();
+        QPixmap shot(QSize(qRound(width() * dpr), qRound(height() * dpr)));
+        shot.setDevicePixelRatio(dpr);
+        shot.fill(Qt::transparent);
+
+        m_suppressBackdrop = true;
+        render(&shot, QPoint(0, 0), QRegion(), QWidget::DrawChildren);
+        m_suppressBackdrop = false;
+
+        m_cardsLayerShot = shot;
+    }
+
+    virtual void updatePositions() = 0;
+    virtual void setCardsVisible(bool visible) = 0;
+    virtual void onClosingFinished(Mode mode) = 0;
+
+    GameplayWidget *m_gameplay;
+    Mode m_mode;
+    bool m_isClosing;
+    bool m_suppressBackdrop;
+    bool m_suppressBackdropPaint;
+    qreal m_animProgress;
+    QVariantAnimation *m_anim;
+    QPixmap m_cardsLayerShot;
+};
+
+// ============================================================================
+// InGamePauseOverlay Implementation (встроенный оверлей паузы без отдельного окна)
+// ============================================================================
+class InGamePauseOverlay : public AnimatedGameplayOverlay
+{
+public:
+    explicit InGamePauseOverlay(GameplayWidget *gameplay)
+        : AnimatedGameplayOverlay(gameplay)
+        , m_isDraggingBgSlider(false)
+        , m_centerCard(nullptr)
+        , m_bgCard(nullptr)
+        , m_previewTimer(new QTimer(this))
+    {
+        m_previewTimer->setSingleShot(true);
+        connect(m_previewTimer, &QTimer::timeout, this, [this]() {
+            setBgPreviewMode(false);
+        });
+
+        buildUi();
+    }
+
+protected:
     void keyPressEvent(QKeyEvent *event) override
     {
         if (event->key() == Qt::Key_Escape) {
-            m_action = ActionResume;
-            accept();
+            m_previewTimer->stop();
+            setBgPreviewMode(false);
+            beginClose(Mode_ClosingResume, 155);
+            event->accept();
             return;
         }
-        QDialog::keyPressEvent(event);
+        AnimatedGameplayOverlay::keyPressEvent(event);
     }
 
-private:
-    void syncGeometryWithGameplay()
-    {
-        if (!m_gameplay) return;
-        QPoint globalPos = m_gameplay->mapToGlobal(QPoint(0, 0));
-        setGeometry(globalPos.x(), globalPos.y(), m_gameplay->width(), m_gameplay->height());
-        updatePositions();
-    }
-
-    void updatePositions()
+    void updatePositions() override
     {
         if (m_centerCard) {
             int cx = (width() - m_centerCard->width()) / 2;
@@ -126,10 +236,31 @@ private:
         }
     }
 
+    void setCardsVisible(bool visible) override
+    {
+        if (m_centerCard) m_centerCard->setVisible(visible && !m_isDraggingBgSlider);
+        if (m_bgCard) m_bgCard->setVisible(visible);
+    }
+
+    void onClosingFinished(Mode mode) override
+    {
+        if (!m_gameplay) {
+            hide();
+            return;
+        }
+        if (mode == Mode_ClosingResume) {
+            m_gameplay->handlePauseResumeReady();
+        } else if (mode == Mode_ClosingRestart) {
+            m_gameplay->handlePauseRestartReady();
+        }
+    }
+
+private:
     void setBgPreviewMode(bool preview)
     {
         if (m_isDraggingBgSlider == preview) return;
         m_isDraggingBgSlider = preview;
+        m_suppressBackdropPaint = preview;
         if (m_centerCard) {
             m_centerCard->setVisible(!preview);
         }
@@ -167,8 +298,9 @@ private:
         resumeBtn->setStyleSheet(Theme::primaryButtonStyle());
         resumeBtn->setFixedHeight(38);
         connect(resumeBtn, &QPushButton::clicked, this, [this]() {
-            m_action = ActionResume;
-            accept();
+            m_previewTimer->stop();
+            setBgPreviewMode(false);
+            beginClose(Mode_ClosingResume, 155);
         });
         buttonsLayout->addWidget(resumeBtn);
 
@@ -177,8 +309,10 @@ private:
         retryBtn->setStyleSheet(Theme::secondaryButtonStyle());
         retryBtn->setFixedHeight(38);
         connect(retryBtn, &QPushButton::clicked, this, [this]() {
-            m_action = ActionRestart;
-            accept();
+            m_previewTimer->stop();
+            setBgPreviewMode(false);
+            AudioManager::instance().playClickSound();
+            beginClose(Mode_ClosingRestart, 175);
         });
         buttonsLayout->addWidget(retryBtn);
 
@@ -187,17 +321,20 @@ private:
         exitBtn->setStyleSheet(Theme::dangerButtonStyle());
         exitBtn->setFixedHeight(38);
         connect(exitBtn, &QPushButton::clicked, this, [this]() {
-            m_action = ActionExit;
-            accept();
+            if (m_isClosing) return;
+            m_isClosing = true;
+            m_previewTimer->stop();
+            setBgPreviewMode(false);
+            AudioManager::instance().playClickSound();
+            // Оставляем оверлей полностью видимым на момент захвата кадра переходом MainWindow
+            if (m_gameplay) {
+                m_gameplay->handlePauseExitRequested();
+            }
         });
         buttonsLayout->addWidget(exitBtn);
 
         centerLayout->addLayout(buttonsLayout);
-
-        auto *sep = new QFrame(m_centerCard);
-        sep->setFrameShape(QFrame::HLine);
-        sep->setStyleSheet(QStringLiteral("background: rgba(125, 68, 207, 120); max-height: 1px;"));
-        centerLayout->addWidget(sep);
+        centerLayout->addSpacing(4);
 
         auto *soundHeader = new QLabel(QStringLiteral("Настройки звука"), m_centerCard);
         soundHeader->setStyleSheet(Theme::accentLabelStyle());
@@ -353,55 +490,89 @@ private:
         }
     }
 
-    GameplayWidget *m_gameplay;
-    Action m_action;
     bool m_isDraggingBgSlider;
     QWidget *m_centerCard;
     QWidget *m_bgCard;
     QTimer *m_previewTimer;
 };
 
-// InGameFailDialog Implementation (TZ 4.7.9)
-// Диалоговое окно поражения при HP <= 0 с кнопками «Повторить» и «Выход в меню»
 // ============================================================================
-class InGameFailDialog : public QDialog
+// InGameFailOverlay Implementation (TZ 4.7.9)
+// Встроенный оверлей поражения при HP <= 0 с плавным появлением и переходом
+// ============================================================================
+class InGameFailOverlay : public AnimatedGameplayOverlay
 {
 public:
-    enum Action { ActionRetry, ActionExit };
-
-    explicit InGameFailDialog(int score, double accuracy, int maxCombo, QWidget *parent = nullptr)
-        : QDialog(parent)
-        , m_action(ActionRetry)
+    InGameFailOverlay(GameplayWidget *gameplay, int score, double accuracy, int maxCombo)
+        : AnimatedGameplayOverlay(gameplay)
+        , m_card(nullptr)
     {
-        setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint);
-        setAttribute(Qt::WA_TranslucentBackground);
-        setModal(true);
+        buildUi(score, accuracy, maxCombo);
+    }
 
-        auto *outerLayout = new QVBoxLayout(this);
-        outerLayout->setContentsMargins(20, 20, 20, 20);
+protected:
+    void keyPressEvent(QKeyEvent *event) override
+    {
+        if (event->key() == Qt::Key_Escape) {
+            if (!m_isClosing) {
+                m_isClosing = true;
+                AudioManager::instance().playClickSound();
+                if (m_gameplay) {
+                    m_gameplay->handleFailExitRequested();
+                }
+            }
+            event->accept();
+            return;
+        }
+        AnimatedGameplayOverlay::keyPressEvent(event);
+    }
 
-        auto *container = new QWidget(this);
-        container->setObjectName(QStringLiteral("failDialogContainer"));
-        container->setStyleSheet(Theme::failDialogContainerStyle());
-        container->setFixedSize(500, 310);
+    void updatePositions() override
+    {
+        if (m_card) {
+            const int cx = (width() - m_card->width()) / 2;
+            const int cy = (height() - m_card->height()) / 2 + 18;
+            m_card->move(cx, cy);
+        }
+    }
 
-        auto *shadow = new QGraphicsDropShadowEffect(this);
+    void setCardsVisible(bool visible) override
+    {
+        if (m_card) m_card->setVisible(visible);
+    }
+
+    void onClosingFinished(Mode mode) override
+    {
+        if (mode == Mode_ClosingRestart && m_gameplay) {
+            m_gameplay->handleFailRestartReady();
+        }
+    }
+
+private:
+    void buildUi(int score, double accuracy, int maxCombo)
+    {
+        m_card = new QWidget(this);
+        m_card->setObjectName(QStringLiteral("failDialogContainer"));
+        m_card->setStyleSheet(Theme::failDialogContainerStyle());
+        m_card->setFixedSize(500, 310);
+
+        auto *shadow = new QGraphicsDropShadowEffect(m_card);
         shadow->setBlurRadius(35);
         shadow->setColor(QColor(0, 0, 0, 220));
         shadow->setOffset(0, 8);
-        container->setGraphicsEffect(shadow);
+        m_card->setGraphicsEffect(shadow);
 
-        auto *innerLayout = new QVBoxLayout(container);
+        auto *innerLayout = new QVBoxLayout(m_card);
         innerLayout->setContentsMargins(32, 26, 32, 28);
         innerLayout->setSpacing(16);
 
         // 1. Заголовок "ПОРАЖЕНИЕ"
-        auto *titleLabel = new QLabel(QStringLiteral("ПОРАЖЕНИЕ"), container);
+        auto *titleLabel = new QLabel(QStringLiteral("ПОРАЖЕНИЕ"), m_card);
         titleLabel->setAlignment(Qt::AlignCenter);
         titleLabel->setStyleSheet(Theme::failDialogTitleStyle());
         innerLayout->addWidget(titleLabel);
 
-        auto *subLabel = new QLabel(QStringLiteral("Уровень здоровья упал до 0 единиц"), container);
+        auto *subLabel = new QLabel(QStringLiteral("Уровень здоровья упал до 0 единиц"), m_card);
         subLabel->setAlignment(Qt::AlignCenter);
         subLabel->setStyleSheet(Theme::secondaryLabelStyle());
         innerLayout->addWidget(subLabel);
@@ -410,8 +581,8 @@ public:
         auto *statsLayout = new QHBoxLayout();
         statsLayout->setSpacing(12);
 
-        auto createStatBox = [container](const QString &title, const QString &val) {
-            auto *box = new QWidget(container);
+        auto createStatBox = [this](const QString &title, const QString &val) {
+            auto *box = new QWidget(m_card);
             box->setStyleSheet(Theme::failStatBoxStyle());
             auto *ly = new QVBoxLayout(box);
             ly->setContentsMargins(10, 8, 10, 8);
@@ -438,34 +609,35 @@ public:
         auto *buttonsLayout = new QHBoxLayout();
         buttonsLayout->setSpacing(16);
 
-        auto *retryBtn = new QPushButton(QStringLiteral("Повторить"), container);
+        auto *retryBtn = new QPushButton(QStringLiteral("Повторить"), m_card);
         retryBtn->setCursor(Qt::PointingHandCursor);
         retryBtn->setStyleSheet(Theme::primaryButtonStyle());
         retryBtn->setFixedHeight(38);
         connect(retryBtn, &QPushButton::clicked, this, [this]() {
-            m_action = ActionRetry;
-            accept();
+            AudioManager::instance().playClickSound();
+            beginClose(Mode_ClosingRestart, 175);
         });
         buttonsLayout->addWidget(retryBtn);
 
-        auto *exitBtn = new QPushButton(QStringLiteral("Выход в меню"), container);
+        auto *exitBtn = new QPushButton(QStringLiteral("Выход в меню"), m_card);
         exitBtn->setCursor(Qt::PointingHandCursor);
         exitBtn->setStyleSheet(Theme::secondaryButtonStyle());
         exitBtn->setFixedHeight(38);
         connect(exitBtn, &QPushButton::clicked, this, [this]() {
-            m_action = ActionExit;
-            accept();
+            if (m_isClosing) return;
+            m_isClosing = true;
+            AudioManager::instance().playClickSound();
+            // Оставляем оверлей поражения видимым на момент захвата кадра переходом MainWindow
+            if (m_gameplay) {
+                m_gameplay->handleFailExitRequested();
+            }
         });
         buttonsLayout->addWidget(exitBtn);
 
         innerLayout->addLayout(buttonsLayout);
-        outerLayout->addWidget(container, 0, Qt::AlignCenter);
     }
 
-    Action chosenAction() const { return m_action; }
-
-private:
-    Action m_action;
+    QWidget *m_card;
 };
 
 // ============================================================================
@@ -604,6 +776,16 @@ void GameplayWidget::resumeGame()
 
 void GameplayWidget::stopGame()
 {
+    if (m_pauseOverlay) {
+        m_pauseOverlay->hide();
+        m_pauseOverlay->deleteLater();
+        m_pauseOverlay = nullptr;
+    }
+    if (m_failOverlay) {
+        m_failOverlay->hide();
+        m_failOverlay->deleteLater();
+        m_failOverlay = nullptr;
+    }
     cancelCountdown();
     m_gameLoopTimer->stop();
     AudioManager::instance().stopMusic();
@@ -678,6 +860,12 @@ void GameplayWidget::resizeEvent(QResizeEvent *event)
     QWidget::resizeEvent(event);
     updateTrackGeometry();
     updateCachedBackground();
+    if (m_pauseOverlay && m_pauseOverlay->isVisible()) {
+        m_pauseOverlay->setGeometry(rect());
+    }
+    if (m_failOverlay && m_failOverlay->isVisible()) {
+        m_failOverlay->setGeometry(rect());
+    }
 }
 
 void GameplayWidget::updateTrackGeometry()
@@ -1056,6 +1244,8 @@ void GameplayWidget::spawnFloatingJudgment(const QString &text, const QColor &co
 
 void GameplayWidget::finishGame(bool failed)
 {
+    m_pausedElapsedMs = currentTrackTimePreciseMs();
+    m_isPaused = true;
     m_isFinished = true;
     m_isFailed = failed;
     m_gameLoopTimer->stop();
@@ -1070,16 +1260,13 @@ void GameplayWidget::finishGame(bool failed)
     if (failed) {
         AudioManager::instance().playFailSound();
 
-        // 4.7.9. Диалоговое окно поражения при HP <= 0 («Повторить» / «Выход в меню»)
-        InGameFailDialog dialog(m_score, accuracy, m_maxCombo, this);
-        dialog.exec();
-
-        if (dialog.chosenAction() == InGameFailDialog::ActionRetry) {
-            startMap(m_beatmap);
-        } else {
-            stopGame();
-            emit exitRequested();
+        // 4.7.9. Встроенный оверлей поражения при HP <= 0 («Повторить» / «Выход в меню»)
+        if (m_failOverlay) {
+            m_failOverlay->deleteLater();
+            m_failOverlay = nullptr;
         }
+        m_failOverlay = new InGameFailOverlay(this, m_score, accuracy, m_maxCombo);
+        m_failOverlay->openAnimated(190);
         return;
     }
 
@@ -1119,6 +1306,10 @@ void GameplayWidget::keyPressEvent(QKeyEvent *event)
     if (event->isAutoRepeat()) {
         return;
     }
+    if ((m_pauseOverlay && m_pauseOverlay->isVisible()) ||
+        (m_failOverlay && m_failOverlay->isVisible())) {
+        return;
+    }
 
     if (m_isCountingDown) {
         if (event->key() == Qt::Key_Escape) {
@@ -1152,19 +1343,55 @@ void GameplayWidget::keyPressEvent(QKeyEvent *event)
 
 void GameplayWidget::showPauseDialog()
 {
+    if ((m_pauseOverlay && m_pauseOverlay->isVisible()) ||
+        (m_failOverlay && m_failOverlay->isVisible())) {
+        return;
+    }
     pauseGame();
 
-    InGamePauseDialog dialog(this, this);
-    dialog.exec();
-
-    if (dialog.chosenAction() == InGamePauseDialog::ActionResume) {
-        startResumeCountdown(3);
-    } else if (dialog.chosenAction() == InGamePauseDialog::ActionRestart) {
-        startMap(m_beatmap);
-    } else if (dialog.chosenAction() == InGamePauseDialog::ActionExit) {
-        stopGame();
-        emit exitRequested();
+    if (m_pauseOverlay) {
+        m_pauseOverlay->deleteLater();
+        m_pauseOverlay = nullptr;
     }
+    m_pauseOverlay = new InGamePauseOverlay(this);
+    m_pauseOverlay->openAnimated();
+}
+
+void GameplayWidget::handlePauseResumeReady()
+{
+    InGamePauseOverlay *overlay = m_pauseOverlay;
+    m_pauseOverlay = nullptr;
+    startResumeCountdown(3);
+    if (overlay) {
+        overlay->hide();
+        overlay->deleteLater();
+    }
+    repaint();
+    setFocus();
+}
+
+void GameplayWidget::handlePauseRestartReady()
+{
+    startMap(m_beatmap);
+    repaint();
+    setFocus();
+}
+
+void GameplayWidget::handlePauseExitRequested()
+{
+    emit exitRequested();
+}
+
+void GameplayWidget::handleFailRestartReady()
+{
+    startMap(m_beatmap);
+    repaint();
+    setFocus();
+}
+
+void GameplayWidget::handleFailExitRequested()
+{
+    emit exitRequested();
 }
 
 void GameplayWidget::startResumeCountdown(int count)

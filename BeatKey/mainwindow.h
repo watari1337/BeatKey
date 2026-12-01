@@ -11,6 +11,8 @@ class EditorHubWidget;
 class BeatmapEditorWidget;
 class GameplayWidget;
 class ResultsWidget;
+class ScreenTransitionOverlay;
+class QResizeEvent;
 
 /**
  * @brief MainWindow acts as the central router and coordinator between application screens.
@@ -41,14 +43,17 @@ public:
 protected:
     void closeEvent(QCloseEvent *event) override;
     void keyPressEvent(QKeyEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private slots:
     void switchToScreen(ScreenIndex index);
     void handleExitRequest();
     void updateFullscreenMode(bool fullscreen);
+    void scheduleHubWarmup();
 
 private:
     void setupUi();
+    void warmUpScreen(QWidget *widget);
     QWidget* createPlaceholderScreen(const QString &title, const QString &description);
 
     QStackedWidget *m_stackedWidget;
@@ -59,6 +64,10 @@ private:
     BeatmapEditorWidget *m_editorWidget;
     GameplayWidget *m_gameplayWidget;
     ResultsWidget *m_resultsWidget;
+    ScreenTransitionOverlay *m_transitionOverlay;
+    bool m_isExiting = false;
+    bool m_skipExitDialog = false;
+    bool m_hubsWarmed = false;
 };
 
 #endif // MAINWINDOW_H

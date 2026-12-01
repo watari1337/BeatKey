@@ -24,7 +24,7 @@ namespace AudioPaths {
     inline const QString SFX_METRONOME   = QStringLiteral("qrc:/assets/audio/metronome.wav");
     inline const QString SFX_COUNTDOWN   = QStringLiteral("qrc:/assets/audio/countdown.wav");
     inline const QString SFX_FAIL        = QStringLiteral("qrc:/assets/audio/fail.wav");
-    inline const QString SFX_CLEAR       = QStringLiteral("qrc:/assets/audio/clear.wav");
+    inline const QString SFX_CLEAR       = QStringLiteral("qrc:/assets/audio/clear.mp3");
     inline const QString SFX_CLICK       = QStringLiteral("qrc:/assets/audio/button_click.wav");
     inline const QString SFX_HOVER       = QStringLiteral("qrc:/assets/audio/button_hover.wav");
 
@@ -74,6 +74,7 @@ public:
     void playCountdownSound();
     void playFailSound();
     void playClearSound();
+    void stopClearSound();
     void playClickSound();
     void playHoverSound();
 
@@ -109,10 +110,12 @@ private:
     QSoundEffect *m_sfxMetronome;
     QSoundEffect *m_sfxCountdown;
     QSoundEffect *m_sfxFail;
-    QSoundEffect *m_sfxClear;
+    QMediaPlayer *m_clearPlayer;
+    QAudioOutput *m_clearOutput;
     QSoundEffect *m_sfxClick;
     QSoundEffect *m_sfxHover;
     QElapsedTimer m_clickDebounceTimer;
+    QElapsedTimer m_hoverDebounceTimer;
 };
 
 #endif // AUDIOMANAGER_H

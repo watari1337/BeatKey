@@ -26,7 +26,8 @@ AudioManager::AudioManager(QObject *parent)
     , m_sfxMetronome(nullptr)
     , m_sfxCountdown(nullptr)
     , m_sfxFail(nullptr)
-    , m_sfxClear(nullptr)
+    , m_clearPlayer(nullptr)
+    , m_clearOutput(nullptr)
     , m_sfxClick(nullptr)
     , m_sfxHover(nullptr)
 {
@@ -77,9 +78,14 @@ void AudioManager::initSoundEffects()
     m_sfxMetronome    = createSoundEffect(this, AudioPaths::SFX_METRONOME);
     m_sfxCountdown   = createSoundEffect(this, AudioPaths::SFX_COUNTDOWN);
     m_sfxFail        = createSoundEffect(this, AudioPaths::SFX_FAIL);
-    m_sfxClear       = createSoundEffect(this, AudioPaths::SFX_CLEAR);
     m_sfxClick       = createSoundEffect(this, AudioPaths::SFX_CLICK);
     m_sfxHover       = createSoundEffect(this, AudioPaths::SFX_HOVER);
+
+    m_clearOutput = new QAudioOutput(this);
+    m_clearPlayer = new QMediaPlayer(this);
+    m_clearPlayer->setAudioOutput(m_clearOutput);
+    m_clearPlayer->setLoops(QMediaPlayer::Once);
+    m_clearPlayer->setSource(QUrl(AudioPaths::SFX_CLEAR));
 }
 
 QUrl AudioManager::resolveUrl(const QString &sourcePath) const
@@ -229,7 +235,17 @@ void AudioManager::playFailSound()
 
 void AudioManager::playClearSound()
 {
-    if (m_sfxClear) m_sfxClear->play();
+    if (!m_clearPlayer) return;
+    m_clearPlayer->stop();
+    m_clearPlayer->setPosition(0);
+    m_clearPlayer->play();
+}
+
+void AudioManager::stopClearSound()
+{
+    if (m_clearPlayer) {
+        m_clearPlayer->stop();
+    }
 }
 
 void AudioManager::playClickSound()
@@ -244,6 +260,11 @@ void AudioManager::playClickSound()
 
 void AudioManager::playHoverSound()
 {
+    if (m_hoverDebounceTimer.isValid() && m_hoverDebounceTimer.elapsed() < 35) {
+        return;
+    }
+    m_hoverDebounceTimer.start();
+
     if (m_sfxHover) m_sfxHover->play();
 }
 
@@ -257,9 +278,13 @@ void AudioManager::updateVolumes()
         m_musicOutput->setVolume(effectiveMusic);
     }
 
+    if (m_clearOutput) {
+        m_clearOutput->setVolume(effectiveSfx);
+    }
+
     QSoundEffect* allSfx[] = {
         m_sfxHit, m_sfxMiss, m_sfxComboBreak, m_sfxMetronome,
-        m_sfxCountdown, m_sfxFail, m_sfxClear, m_sfxClick, m_sfxHover
+        m_sfxCountdown, m_sfxFail, m_sfxClick, m_sfxHover
     };
 
     for (auto *eff : allSfx) {
@@ -277,10 +302,11 @@ AudioManager::~AudioManager()
 void AudioManager::cleanup()
 {
     stopMusic();
+    stopClearSound();
 
     QSoundEffect* allSfx[] = {
         m_sfxHit, m_sfxMiss, m_sfxComboBreak, m_sfxMetronome,
-        m_sfxCountdown, m_sfxFail, m_sfxClear, m_sfxClick, m_sfxHover
+        m_sfxCountdown, m_sfxFail, m_sfxClick, m_sfxHover
     };
 
     for (auto *eff : allSfx) {

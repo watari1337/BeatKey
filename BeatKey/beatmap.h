@@ -123,6 +123,7 @@ public:
     int totalNotes() const { return notes.size(); }
     QString formattedBpm() const;
     QString formattedDuration() const;
+    bool matchesSearchQuery(const QString &query) const;
 };
 
 #endif // BEATMAP_H
