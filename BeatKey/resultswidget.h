@@ -9,6 +9,8 @@
 #include "gameresult.h"
 
 class QVariantAnimation;
+class QGraphicsOpacityEffect;
+class QVBoxLayout;
 class RankBadgeWidget;
 class ResultsVeilOverlay;
 class ResultsGlassCard;
@@ -42,7 +44,6 @@ protected:
 private:
     void setupUi();
     void playEntranceAnimation();
-    void captureContentSnapshot();
     void applyAnimationProgress(qreal progress);
     QWidget* createStatCard(const QString &title, const QColor &accentColor, QLabel *&outValLabel);
 
@@ -67,14 +68,13 @@ private:
 
     ResultsGlassCard *m_cardContainer;
     ResultsVeilOverlay *m_veilOverlay;
+    QGraphicsOpacityEffect *m_contentOpacityEffect;
+    QVBoxLayout *m_outerLayout;
     QVariantAnimation *m_entranceAnim;
     bool m_pendingAnimation = false;
     qreal m_bgBrightenProgress = 1.0;
     qreal m_rankGlowAlpha = 0.0;
-    qreal m_contentAlpha = 1.0;
-    qreal m_contentOffsetY = 0.0;
     QColor m_rankAccentColor;
-    QPixmap m_contentShot;
     QPixmap m_cachedBg;
     QSize m_cachedBgSize;
     qreal m_cachedBgDpr = 0.0;

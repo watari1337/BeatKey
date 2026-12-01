@@ -8,7 +8,7 @@
 #include <QVBoxLayout>
 #include <QHBoxLayout>
 #include <QGridLayout>
-#include <QGraphicsDropShadowEffect>
+#include <QGraphicsOpacityEffect>
 #include <QPainter>
 #include <QPainterPath>
 #include <QLinearGradient>
@@ -331,6 +331,8 @@ ResultsWidget::ResultsWidget(QWidget *parent)
     , m_exitBtn(nullptr)
     , m_cardContainer(nullptr)
     , m_veilOverlay(nullptr)
+    , m_contentOpacityEffect(nullptr)
+    , m_outerLayout(nullptr)
     , m_entranceAnim(new QVariantAnimation(this))
     , m_rankAccentColor(Theme::Colors::RankS)
 {
@@ -344,9 +346,11 @@ ResultsWidget::ResultsWidget(QWidget *parent)
         applyAnimationProgress(v.toReal());
     });
     connect(m_entranceAnim, &QVariantAnimation::finished, this, [this]() {
-        m_contentShot = QPixmap();
-        if (m_contentContainer && !m_contentContainer->isVisible()) {
-            m_contentContainer->show();
+        if (m_contentOpacityEffect) {
+            m_contentOpacityEffect->setOpacity(1.0);
+        }
+        if (m_outerLayout) {
+            m_outerLayout->setContentsMargins(0, 0, 0, 0);
         }
         if (m_veilOverlay) {
             m_veilOverlay->setState(0.0);
@@ -356,13 +360,16 @@ ResultsWidget::ResultsWidget(QWidget *parent)
 
 void ResultsWidget::setupUi()
 {
-    auto *outerLayout = new QVBoxLayout(this);
-    outerLayout->setContentsMargins(0, 0, 0, 0);
+    m_outerLayout = new QVBoxLayout(this);
+    m_outerLayout->setContentsMargins(0, 0, 0, 0);
 
     m_contentContainer = new QWidget(this);
     m_contentContainer->setAttribute(Qt::WA_TranslucentBackground, true);
     m_contentContainer->setAutoFillBackground(false);
-    outerLayout->addWidget(m_contentContainer);
+    m_contentOpacityEffect = new QGraphicsOpacityEffect(m_contentContainer);
+    m_contentOpacityEffect->setOpacity(1.0);
+    m_contentContainer->setGraphicsEffect(m_contentOpacityEffect);
+    m_outerLayout->addWidget(m_contentContainer);
 
     auto *rootLayout = new QVBoxLayout(m_contentContainer);
     rootLayout->setContentsMargins(64, 42, 64, 40);
@@ -402,12 +409,6 @@ void ResultsWidget::setupUi()
     // 2. Центральная стеклянная карточка результатов
     m_cardContainer = new ResultsGlassCard(m_contentContainer);
     auto *cardContainer = m_cardContainer;
-
-    auto *shadow = new QGraphicsDropShadowEffect(cardContainer);
-    shadow->setBlurRadius(36);
-    shadow->setColor(QColor(0, 0, 0, 175));
-    shadow->setOffset(0, 12);
-    cardContainer->setGraphicsEffect(shadow);
 
     auto *cardLayout = new QHBoxLayout(cardContainer);
     cardLayout->setContentsMargins(46, 36, 46, 36);
@@ -629,52 +630,14 @@ void ResultsWidget::resizeEvent(QResizeEvent *event)
     if (m_veilOverlay) {
         m_veilOverlay->setGeometry(rect());
     }
-    if (m_entranceAnim->state() == QAbstractAnimation::Running && !m_contentShot.isNull()) {
-        captureContentSnapshot();
-        if (m_contentContainer && !m_contentShot.isNull()) {
-            m_contentContainer->hide();
-        }
-    }
-}
-
-void ResultsWidget::captureContentSnapshot()
-{
-    if (!m_contentContainer || width() <= 0 || height() <= 0) {
-        return;
-    }
-    m_contentContainer->show();
-    m_contentContainer->setGeometry(rect());
-    m_contentContainer->ensurePolished();
-
-    const QList<QWidget*> widgets = m_contentContainer->findChildren<QWidget*>();
-    for (QWidget *w : widgets) {
-        w->ensurePolished();
-    }
-
-    if (m_contentContainer->layout()) {
-        m_contentContainer->layout()->activate();
-    }
-    const QList<QLayout*> layouts = m_contentContainer->findChildren<QLayout*>();
-    for (QLayout *ly : layouts) {
-        ly->activate();
-    }
-    if (m_contentContainer->layout()) {
-        m_contentContainer->layout()->activate();
-    }
-
-    m_contentShot = m_contentContainer->grab();
 }
 
 void ResultsWidget::playEntranceAnimation()
 {
     m_entranceAnim->stop();
     applyAnimationProgress(0.0);
-    captureContentSnapshot();
-    if (m_contentContainer && !m_contentShot.isNull()) {
-        m_contentContainer->hide();
-    }
 
-    m_entranceAnim->setDuration(1140);
+    m_entranceAnim->setDuration(1100);
     m_entranceAnim->setEasingCurve(QEasingCurve::Linear);
     m_entranceAnim->setStartValue(0.0);
     m_entranceAnim->setEndValue(1.0);
@@ -690,8 +653,8 @@ void ResultsWidget::applyAnimationProgress(qreal progress)
     // 0. Мягкое осветление фона и вспышка после растворения игрового экрана
     m_bgBrightenProgress = outCubic.valueForProgress(qBound(0.0, (t - 0.04) / 0.42, 1.0));
     qreal flashAlpha = 0.0;
-    if (t >= 0.06 && t < 0.44) {
-        const qreal flashT = 1.0 - ((t - 0.06) / 0.38);
+    if (t >= 0.05 && t < 0.44) {
+        const qreal flashT = 1.0 - ((t - 0.05) / 0.39);
         flashAlpha = flashT * flashT;
     }
 
@@ -699,29 +662,28 @@ void ResultsWidget::applyAnimationProgress(qreal progress)
         m_veilOverlay->setState(flashAlpha);
     }
 
-    // 0.5. Плавное появление всего меню победы (шапка, карточка, кнопки)
-    const qreal contentT = outCubic.valueForProgress(qBound(0.0, (t - 0.08) / 0.36, 1.0));
-    m_contentAlpha = contentT;
-    m_contentOffsetY = 42.0 * (1.0 - contentT);
-    if (t >= 0.44 && !m_contentShot.isNull()) {
-        m_contentShot = QPixmap();
-        if (m_contentContainer && !m_contentContainer->isVisible()) {
-            m_contentContainer->show();
-        }
+    // 0.5. Плавное живое появление всего меню победы (шапка, карточка, кнопки)
+    const qreal contentT = outCubic.valueForProgress(qBound(0.0, (t - 0.06) / 0.36, 1.0));
+    if (m_contentOpacityEffect) {
+        m_contentOpacityEffect->setOpacity(contentT);
+    }
+    if (m_outerLayout) {
+        const int dy = qRound(34.0 * (1.0 - contentT));
+        m_outerLayout->setContentsMargins(0, dy, 0, -dy);
     }
 
     // 1. Значок ранга: выразительное масштабирование, прожектор внутри карточки за рангом и блик по буквам
-    const qreal badgeT = qBound(0.0, (t - 0.42) / 0.34, 1.0);
-    const qreal badgeScale = 0.50 + 0.50 * outBack.valueForProgress(badgeT);
-    const qreal badgeOpacity = outCubic.valueForProgress(qBound(0.0, (t - 0.42) / 0.18, 1.0));
-    const qreal shimmerT = (t >= 0.56 && t <= 0.98) ? ((t - 0.56) / 0.42) : -1.0;
+    const qreal badgeT = qBound(0.0, (t - 0.24) / 0.38, 1.0);
+    const qreal badgeScale = 0.52 + 0.48 * outBack.valueForProgress(badgeT);
+    const qreal badgeOpacity = outCubic.valueForProgress(qBound(0.0, (t - 0.24) / 0.20, 1.0));
+    const qreal shimmerT = (t >= 0.48 && t <= 0.96) ? ((t - 0.48) / 0.48) : -1.0;
 
-    if (t < 0.42) {
+    if (t < 0.24) {
         m_rankGlowAlpha = 0.0;
-    } else if (t < 0.70) {
-        m_rankGlowAlpha = outCubic.valueForProgress((t - 0.42) / 0.28);
+    } else if (t < 0.58) {
+        m_rankGlowAlpha = outCubic.valueForProgress((t - 0.24) / 0.34);
     } else {
-        m_rankGlowAlpha = 1.0 - 0.45 * outCubic.valueForProgress((t - 0.70) / 0.30);
+        m_rankGlowAlpha = 1.0 - 0.45 * outCubic.valueForProgress((t - 0.58) / 0.42);
     }
 
     if (m_cardContainer) {
@@ -805,12 +767,5 @@ void ResultsWidget::paintEvent(QPaintEvent *event)
         if (extraDim > 0) {
             painter.fillRect(rect(), QColor(10, 6, 20, extraDim));
         }
-    }
-
-    if (!m_contentShot.isNull() && m_contentAlpha > 0.004) {
-        painter.save();
-        painter.setOpacity(m_contentAlpha);
-        painter.drawPixmap(QPointF(0.0, m_contentOffsetY), m_contentShot);
-        painter.restore();
     }
 }
