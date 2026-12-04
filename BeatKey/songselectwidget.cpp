@@ -186,9 +186,8 @@ void SongSelectWidget::setupUi()
     m_coverArtLabel = new QLabel(m_detailsCard);
     m_coverArtLabel->setFixedSize(96, 96);
     m_coverArtLabel->setStyleSheet(QStringLiteral(
-        "background: #181128;"
-        "border: 1px solid #65439c;"
-        "border-radius: 12px;"
+        "background: transparent;"
+        "border: none;"
         "color: #7d6b99;"
         "font-size: 13px;"
     ));
@@ -532,7 +531,7 @@ void SongSelectWidget::refreshSongListInternal(bool preloadOnly, bool deferPrevi
             textLayout->setSpacing(2);
             textLayout->setContentsMargins(0, 0, 0, 0);
 
-            auto *titleLabel = new MarqueeLabel(QStringLiteral("%1 — %2").arg(map.meta.artist, map.meta.title), cardWidget);
+            auto *titleLabel = new MarqueeLabel(QStringLiteral("%1 — %2").arg(map.meta.title, map.meta.artist), cardWidget);
             titleLabel->setLabelFont(QFont(QStringLiteral("Segoe UI"), 13, QFont::DemiBold));
             titleLabel->setTextColor(Theme::Colors::TextPrimary);
 
@@ -991,7 +990,8 @@ void SongSelectWidget::updateDetailsCard(const Beatmap &map)
         cover = CoverManager::standardCoverPixmap(CoverManager::StandardCover::Standard2);
     }
     if (!cover.isNull()) {
-        m_coverArtLabel->setPixmap(cover.scaled(m_coverArtLabel->size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
+        m_coverArtLabel->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+        m_coverArtLabel->setPixmap(CoverManager::createRoundedThumbnail(cover, 96, 12));
     } else {
         m_coverArtLabel->clear();
         m_coverArtLabel->setText(QStringLiteral("Нет обложки"));

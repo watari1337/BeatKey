@@ -604,7 +604,7 @@ void EditorTimelineCanvas::paintEvent(QPaintEvent *event)
     }
 
     // 8. Hover note preview (if Place tool is active and not brushing/dragging)
-    if (m_mouseInside && m_activeTool == EditorTool::Place && m_mousePos.y() >= rulerH && !m_isDraggingNotes && !m_isMarqueeSelecting && !m_isBrushingPlace && !m_isPanning) {
+    if (!m_readOnly && m_mouseInside && m_activeTool == EditorTool::Place && m_mousePos.y() >= rulerH && !m_isDraggingNotes && !m_isMarqueeSelecting && !m_isBrushingPlace && !m_isPanning) {
         int snappedTime = snapTime(xToTime(m_mousePos.x()));
         double hx = timeToX(snappedTime);
         if (hx >= 0 && hx <= w) {
@@ -708,8 +708,8 @@ void EditorTimelineCanvas::mousePressEvent(QMouseEvent *event)
     }
 
     if (event->button() == Qt::LeftButton) {
-        if (event->position().y() < rulerH) {
-            // Click on ruler: seek playhead
+        if (m_readOnly || event->position().y() < rulerH) {
+            // Click on ruler (or anywhere in read-only mode): seek playhead
             m_isScrubbingRuler = true;
             m_mousePos = event->position();
             double x = event->position().x();
@@ -726,7 +726,13 @@ void EditorTimelineCanvas::mousePressEvent(QMouseEvent *event)
             return;
         }
 
-        // Track area click: 2D hit test against note diamonds
+        // Track area click: ignored in read-only mode
+    if (m_readOnly) {
+        event->accept();
+        return;
+    }
+
+    // Track area click: 2D hit test against note diamonds
         int clickedIndex = findNoteNear(event->position().x(), event->position().y(), 18.0);
         bool ctrlHeld = event->modifiers() & Qt::ControlModifier;
         bool shiftHeld = event->modifiers() & Qt::ShiftModifier;

@@ -137,6 +137,7 @@ SettingsWidget::SettingsWidget(QWidget *parent)
     , m_offsetSpinBox(nullptr)
     , m_autoCalibBtn(nullptr)
     , m_screenModeCombo(nullptr)
+    , m_hitAnimCheckBox(nullptr)
     , m_resetBtn(nullptr)
     , m_resetRecordsBtn(nullptr)
     , m_backBtn(nullptr)
@@ -485,13 +486,17 @@ void SettingsWidget::setupUi()
         contentLayout->addWidget(createSection(QStringLiteral("Синхронизация и калибровка"), calibContent));
     }
 
-    // 5. Video Section (2 режима: оконный и полноэкранный)
+    // 5. Video Section (2 режима: оконный и полноэкранный + анимация попаданий)
     {
         auto *videoContent = new QWidget(contentWidget);
         videoContent->setStyleSheet(QStringLiteral("border:none; background:transparent;"));
-        auto *layout = new QHBoxLayout(videoContent);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(20);
+        auto *videoLayout = new QVBoxLayout(videoContent);
+        videoLayout->setContentsMargins(0, 0, 0, 0);
+        videoLayout->setSpacing(14);
+
+        auto *modeRow = new QHBoxLayout();
+        modeRow->setContentsMargins(0, 0, 0, 0);
+        modeRow->setSpacing(20);
 
         auto *label = new QLabel(QStringLiteral("Режим отображения:"), videoContent);
         label->setStyleSheet(QStringLiteral("font-size: 14px;"));
@@ -509,9 +514,19 @@ void SettingsWidget::setupUi()
             SettingsManager::instance().saveSettings();
         });
 
-        layout->addWidget(label);
-        layout->addWidget(m_screenModeCombo);
-        layout->addStretch(1);
+        modeRow->addWidget(label);
+        modeRow->addWidget(m_screenModeCombo);
+        modeRow->addStretch(1);
+        videoLayout->addLayout(modeRow);
+
+        m_hitAnimCheckBox = new QCheckBox(QStringLiteral("Анимация попадания по нотам"), videoContent);
+        m_hitAnimCheckBox->setStyleSheet(Theme::checkBoxStyle());
+        m_hitAnimCheckBox->setCursor(Qt::PointingHandCursor);
+        connect(m_hitAnimCheckBox, &QCheckBox::toggled, this, [](bool checked) {
+            AudioManager::instance().playClickSound();
+            SettingsManager::instance().setHitAnimationsEnabled(checked);
+        });
+        videoLayout->addWidget(m_hitAnimCheckBox);
 
         contentLayout->addWidget(createSection(QStringLiteral("Отображение экрана"), videoContent));
     }
@@ -588,6 +603,10 @@ void SettingsWidget::loadFromSettingsManager()
     if (m_screenModeCombo) {
         const QSignalBlocker blocker(m_screenModeCombo);
         m_screenModeCombo->setCurrentIndex(mgr.isFullscreen() ? 1 : 0);
+    }
+    if (m_hitAnimCheckBox) {
+        const QSignalBlocker blocker(m_hitAnimCheckBox);
+        m_hitAnimCheckBox->setChecked(mgr.hitAnimationsEnabled());
     }
 }
 

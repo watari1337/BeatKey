@@ -8,6 +8,7 @@
 #include <QPushButton>
 #include <QSpinBox>
 #include <QComboBox>
+#include <QCheckBox>
 
 /**
  * @brief KeyBindButton is an interactive button that captures key presses for binding controls.
@@ -92,6 +93,7 @@ private:
     QPushButton *m_autoCalibBtn;
 
     QComboBox *m_screenModeCombo;
+    QCheckBox *m_hitAnimCheckBox;
 
     QPushButton *m_resetBtn;
     QPushButton *m_resetRecordsBtn;

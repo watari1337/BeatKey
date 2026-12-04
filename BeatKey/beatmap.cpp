@@ -95,6 +95,12 @@ BeatmapGameplay BeatmapGameplay::fromJson(const QJsonObject &obj)
     BeatmapGameplay gp;
     gp.scrollSpeed = obj.value(QStringLiteral("scrollSpeed")).toDouble(1.0);
     gp.hpDrainRate = obj.value(QStringLiteral("hpDrainRate")).toDouble(1.0);
+    if (gp.scrollSpeed <= 0.0) {
+        gp.scrollSpeed = 1.0;
+    }
+    if (gp.hpDrainRate <= 0.0) {
+        gp.hpDrainRate = 1.0;
+    }
     return gp;
 }
 

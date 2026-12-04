@@ -37,6 +37,7 @@ public:
     static constexpr int DEFAULT_BG_BLUR_RADIUS = 0;
     static constexpr int DEFAULT_BG_DESAT_PERCENT = 0;
     static constexpr int DEFAULT_BG_VIGNETTE_PERCENT = 50;
+    static constexpr bool DEFAULT_HIT_ANIMATIONS_ENABLED = true;
 
     // Load / Save
     void loadSettings();
@@ -102,6 +103,10 @@ public:
     bool editorHitsoundsEnabled() const;
     void setEditorHitsoundsEnabled(bool enabled);
 
+    // Gameplay Visual Settings
+    bool hitAnimationsEnabled() const;
+    void setHitAnimationsEnabled(bool enabled);
+
     // Helpers
     static QString keyToString(Qt::Key key);
     static Qt::Key stringToKey(const QString &str);
@@ -123,6 +128,7 @@ signals:
     void bgDesatPercentChanged(int percent);
     void bgVignettePercentChanged(int percent);
     void editorHitsoundsEnabledChanged(bool enabled);
+    void hitAnimationsEnabledChanged(bool enabled);
     void settingsReset();
     void settingsSaved();
 
@@ -151,6 +157,7 @@ private:
     int m_bgDesatPercent;
     int m_bgVignettePercent;
     bool m_editorHitsoundsEnabled;
+    bool m_hitAnimationsEnabled;
 };
 
 #endif // SETTINGSMANAGER_H

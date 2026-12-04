@@ -25,6 +25,7 @@ namespace AudioPaths {
     inline const QString SFX_COUNTDOWN   = QStringLiteral("qrc:/assets/audio/countdown.wav");
     inline const QString SFX_FAIL        = QStringLiteral("qrc:/assets/audio/fail.wav");
     inline const QString SFX_CLEAR       = QStringLiteral("qrc:/assets/audio/clear.mp3");
+    inline const QString SFX_INTRO       = QStringLiteral("qrc:/assets/audio/intro_jingle.mp3");
     inline const QString SFX_CLICK       = QStringLiteral("qrc:/assets/audio/button_click.wav");
     inline const QString SFX_HOVER       = QStringLiteral("qrc:/assets/audio/button_hover.wav");
 
@@ -75,6 +76,8 @@ public:
     void playFailSound();
     void playClearSound();
     void stopClearSound();
+    void playIntroJingle();
+    void stopIntroJingle();
     void playClickSound();
     void playHoverSound();
 
@@ -112,6 +115,8 @@ private:
     QSoundEffect *m_sfxFail;
     QMediaPlayer *m_clearPlayer;
     QAudioOutput *m_clearOutput;
+    QMediaPlayer *m_introPlayer;
+    QAudioOutput *m_introOutput;
     QSoundEffect *m_sfxClick;
     QSoundEffect *m_sfxHover;
     QElapsedTimer m_clickDebounceTimer;

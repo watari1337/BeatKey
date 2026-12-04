@@ -8,6 +8,7 @@
 #include "theme.h"
 #include "covermanager.h"
 #include "songselectwidget.h"
+#include "gameplaywidget.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -390,6 +391,10 @@ bool BeatmapEditorWidget::eventFilter(QObject *watched, QEvent *event)
             if (isTyping) break;
         }
 
+        if (m_editorStack && m_editorStack->currentIndex() == 3) {
+            return QWidget::eventFilter(watched, event);
+        }
+
         if (!isTyping) {
             if (keyEvent->key() == Qt::Key_Space) {
                 handlePlayPauseToggle();
@@ -422,53 +427,79 @@ void BeatmapEditorWidget::setupShortcuts()
     // Undo
     auto *scUndo = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Z), this);
     scUndo->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scUndo, &QShortcut::activated, this, &BeatmapEditorWidget::handleUndo);
+    connect(scUndo, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        handleUndo();
+    });
 
     // Redo
     auto *scRedo1 = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Y), this);
     scRedo1->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scRedo1, &QShortcut::activated, this, &BeatmapEditorWidget::handleRedo);
+    connect(scRedo1, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        handleRedo();
+    });
 
     auto *scRedo2 = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), this);
     scRedo2->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scRedo2, &QShortcut::activated, this, &BeatmapEditorWidget::handleRedo);
+    connect(scRedo2, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        handleRedo();
+    });
 
     // Delete
     auto *scDel = new QShortcut(QKeySequence(Qt::Key_Delete), this);
     scDel->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scDel, &QShortcut::activated, this, &BeatmapEditorWidget::handleDeleteSelection);
+    connect(scDel, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        handleDeleteSelection();
+    });
 
     auto *scBksp = new QShortcut(QKeySequence(Qt::Key_Backspace), this);
     scBksp->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scBksp, &QShortcut::activated, this, &BeatmapEditorWidget::handleDeleteSelection);
+    connect(scBksp, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        handleDeleteSelection();
+    });
 
     // Step navigation
     auto *scLeft = new QShortcut(QKeySequence(Qt::Key_Left), this);
     scLeft->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scLeft, &QShortcut::activated, this, &BeatmapEditorWidget::handleStepBackward);
+    connect(scLeft, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        handleStepBackward();
+    });
 
     auto *scRight = new QShortcut(QKeySequence(Qt::Key_Right), this);
     scRight->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scRight, &QShortcut::activated, this, &BeatmapEditorWidget::handleStepForward);
+    connect(scRight, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        handleStepForward();
+    });
 
     // Help (F1)
     auto *scHelp = new QShortcut(QKeySequence(Qt::Key_F1), this);
     scHelp->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scHelp, &QShortcut::activated, this, &BeatmapEditorWidget::handleShowHelp);
+    connect(scHelp, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        handleShowHelp();
+    });
 
     // Select All
     auto *scAll = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_A), this);
     scAll->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scAll, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
         m_timelineCanvas->selectAll();
     });
 }
 
 void BeatmapEditorWidget::setupUi()
 {
-    auto *rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(12, 10, 12, 12);
-    rootLayout->setSpacing(8);
+    m_rootLayout = new QVBoxLayout(this);
+    m_rootLayout->setContentsMargins(12, 10, 12, 12);
+    m_rootLayout->setSpacing(8);
+    auto *rootLayout = m_rootLayout;
 
     // ========================================================================
     // Top Bar 1: Header Navigation (Back + Section Tabs + Title + Save/Export Actions)
@@ -737,10 +768,7 @@ void BeatmapEditorWidget::setupUi()
         QStringLiteral("Раздел «Тайминг»"),
         QStringLiteral("Раздел «Тайминг» будет доступен в будущем")
     ));
-    m_editorStack->addWidget(createPlaceholderPage(
-        QStringLiteral("Раздел «Тестирование»"),
-        QStringLiteral("Раздел «Тестирование» будет доступен в будущем")
-    ));
+    m_editorStack->addWidget(createTestPage());
 
     rootLayout->addWidget(m_editorStack, 1);
 }
@@ -1165,7 +1193,7 @@ QWidget* BeatmapEditorWidget::createDescriptionPage()
     m_descCoverPreview->setFixedSize(200, 200);
     m_descCoverPreview->setAlignment(Qt::AlignCenter);
     m_descCoverPreview->setStyleSheet(QStringLiteral(
-        "border: 2px solid #7d44cf; border-radius: 12px; background: rgba(20, 14, 34, 180);"
+        "border: none; background: transparent;"
     ));
     auto *coverPreviewRow = new QHBoxLayout();
     coverPreviewRow->setAlignment(Qt::AlignCenter);
@@ -1374,7 +1402,22 @@ QWidget* BeatmapEditorWidget::createDescriptionPage()
         m_isMetadataModified = true;
     });
     speedCol->addWidget(speedLbl);
-    speedCol->addWidget(m_metaScrollSpeedSpin);
+    auto *speedInputRow = new QHBoxLayout();
+    speedInputRow->setSpacing(8);
+    speedInputRow->addWidget(m_metaScrollSpeedSpin, 1);
+    auto *resetSpeedBtn = new QPushButton(QStringLiteral("↺"), rightCard);
+    resetSpeedBtn->setFixedSize(36, 36);
+    resetSpeedBtn->setCursor(Qt::PointingHandCursor);
+    resetSpeedBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    resetSpeedBtn->setToolTip(QStringLiteral("Сбросить до стандартной скорости (1.0)"));
+    connect(resetSpeedBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        if (m_metaScrollSpeedSpin) {
+            m_metaScrollSpeedSpin->setValue(1.0);
+        }
+    });
+    speedInputRow->addWidget(resetSpeedBtn);
+    speedCol->addLayout(speedInputRow);
     gameplayRow->addLayout(speedCol, 1);
 
     auto *hpCol = new QVBoxLayout();
@@ -1394,7 +1437,22 @@ QWidget* BeatmapEditorWidget::createDescriptionPage()
         m_isMetadataModified = true;
     });
     hpCol->addWidget(hpLbl);
-    hpCol->addWidget(m_metaHpDrainSpin);
+    auto *hpInputRow = new QHBoxLayout();
+    hpInputRow->setSpacing(8);
+    hpInputRow->addWidget(m_metaHpDrainSpin, 1);
+    auto *resetHpBtn = new QPushButton(QStringLiteral("↺"), rightCard);
+    resetHpBtn->setFixedSize(36, 36);
+    resetHpBtn->setCursor(Qt::PointingHandCursor);
+    resetHpBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    resetHpBtn->setToolTip(QStringLiteral("Сбросить до стандартного расхода (1.0)"));
+    connect(resetHpBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        if (m_metaHpDrainSpin) {
+            m_metaHpDrainSpin->setValue(1.0);
+        }
+    });
+    hpInputRow->addWidget(resetHpBtn);
+    hpCol->addLayout(hpInputRow);
     gameplayRow->addLayout(hpCol, 1);
 
     formLayout->addLayout(gameplayRow);
@@ -1448,6 +1506,374 @@ QWidget* BeatmapEditorWidget::createPlaceholderPage(const QString &title, const 
     return page;
 }
 
+QWidget* BeatmapEditorWidget::createTestPage()
+{
+    auto *page = new QWidget(this);
+    m_testRootLayout = new QVBoxLayout(page);
+    m_testRootLayout->setContentsMargins(0, 0, 0, 0);
+    m_testRootLayout->setSpacing(10);
+    auto *rootLayout = m_testRootLayout;
+
+    // Верхняя панель управления тестом
+    m_testControlBar = new QFrame(page);
+    m_testControlBar->setStyleSheet(Theme::editorCardStyle());
+    m_testControlBar->setFixedHeight(52);
+    auto *controlBar = m_testControlBar;
+
+    auto *barLayout = new QHBoxLayout(controlBar);
+    barLayout->setContentsMargins(14, 6, 14, 6);
+    barLayout->setSpacing(10);
+
+    m_testStartBeginningBtn = new QPushButton(QStringLiteral("С начала"), controlBar);
+    m_testStartBeginningBtn->setFocusPolicy(Qt::NoFocus);
+    m_testStartBeginningBtn->setCursor(Qt::PointingHandCursor);
+    m_testStartBeginningBtn->setStyleSheet(Theme::primaryButtonStyle());
+    m_testStartBeginningBtn->setFixedHeight(34);
+    connect(m_testStartBeginningBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        startTestSession(0);
+    });
+    barLayout->addWidget(m_testStartBeginningBtn);
+
+    m_testStartCursorBtn = new QPushButton(QStringLiteral("С курсора"), controlBar);
+    m_testStartCursorBtn->setFocusPolicy(Qt::NoFocus);
+    m_testStartCursorBtn->setCursor(Qt::PointingHandCursor);
+    m_testStartCursorBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    m_testStartCursorBtn->setFixedHeight(34);
+    connect(m_testStartCursorBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        startTestSession(static_cast<qint64>(qMax(0.0, m_currentChartTimeMs)));
+    });
+    barLayout->addWidget(m_testStartCursorBtn);
+
+    m_testStopBtn = new QPushButton(QStringLiteral("Стоп"), controlBar);
+    m_testStopBtn->setFocusPolicy(Qt::NoFocus);
+    m_testStopBtn->setCursor(Qt::PointingHandCursor);
+    m_testStopBtn->setStyleSheet(Theme::dangerButtonStyle());
+    m_testStopBtn->setFixedHeight(34);
+    m_testStopBtn->setEnabled(false);
+    connect(m_testStopBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        stopTestSession();
+    });
+    barLayout->addWidget(m_testStopBtn);
+
+    m_testNoFailCheck = new QCheckBox(QStringLiteral("Без поражения"), controlBar);
+    m_testNoFailCheck->setFocusPolicy(Qt::NoFocus);
+    m_testNoFailCheck->setCursor(Qt::PointingHandCursor);
+    m_testNoFailCheck->setStyleSheet(Theme::checkBoxStyle());
+    m_testNoFailCheck->setChecked(true);
+    connect(m_testNoFailCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        AudioManager::instance().playClickSound();
+        if (m_testGameplayWidget) {
+            m_testGameplayWidget->setNoFailMode(checked);
+            if (m_testStack && m_testStack->currentIndex() == 1) {
+                m_testGameplayWidget->setFocus();
+            }
+        }
+    });
+    barLayout->addWidget(m_testNoFailCheck);
+
+    m_testAutoPlayCheck = new QCheckBox(QStringLiteral("Автоплей"), controlBar);
+    m_testAutoPlayCheck->setFocusPolicy(Qt::NoFocus);
+    m_testAutoPlayCheck->setCursor(Qt::PointingHandCursor);
+    m_testAutoPlayCheck->setStyleSheet(Theme::checkBoxStyle());
+    m_testAutoPlayCheck->setChecked(false);
+    connect(m_testAutoPlayCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        AudioManager::instance().playClickSound();
+        if (m_testGameplayWidget) {
+            m_testGameplayWidget->setAutoPlayMode(checked);
+            if (m_testStack && m_testStack->currentIndex() == 1) {
+                m_testGameplayWidget->setFocus();
+            }
+        }
+    });
+    barLayout->addWidget(m_testAutoPlayCheck);
+
+    m_testFullscreenCheck = new QCheckBox(QStringLiteral("На весь экран"), controlBar);
+    m_testFullscreenCheck->setFocusPolicy(Qt::NoFocus);
+    m_testFullscreenCheck->setCursor(Qt::PointingHandCursor);
+    m_testFullscreenCheck->setStyleSheet(Theme::checkBoxStyle());
+    m_testFullscreenCheck->setChecked(false);
+    connect(m_testFullscreenCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        AudioManager::instance().playClickSound();
+        if (m_testStack && m_testStack->currentIndex() == 1) {
+            setTestFullscreenActive(checked);
+            if (m_testGameplayWidget) {
+                m_testGameplayWidget->setFocus();
+            }
+        }
+    });
+    barLayout->addWidget(m_testFullscreenCheck);
+
+    barLayout->addStretch(1);
+
+    m_testStatusLabel = new QLabel(QStringLiteral("Готово к тесту"), controlBar);
+    m_testStatusLabel->setStyleSheet(Theme::secondaryLabelStyle());
+    barLayout->addWidget(m_testStatusLabel);
+
+    rootLayout->addWidget(controlBar);
+
+    // Стек: экран готовности / результатов (0) и игровой процесс (1)
+    m_testStack = new QStackedWidget(page);
+
+    auto *idlePage = new QWidget(m_testStack);
+    auto *idleLayout = new QVBoxLayout(idlePage);
+    idleLayout->setContentsMargins(0, 0, 0, 0);
+    idleLayout->setSpacing(16);
+    idleLayout->setAlignment(Qt::AlignTop);
+
+    // Мини-версия таймлайна редактора для просмотра нот и выбора позиции курсора
+    auto *scrubberCard = new QFrame(idlePage);
+    scrubberCard->setStyleSheet(Theme::editorCardStyle());
+    auto *scrubberLayout = new QVBoxLayout(scrubberCard);
+    scrubberLayout->setContentsMargins(8, 8, 8, 8);
+    scrubberLayout->setSpacing(4);
+
+    m_testTimelineCanvas = new EditorTimelineCanvas(scrubberCard);
+    m_testTimelineCanvas->setReadOnly(true);
+    m_testTimelineCanvas->setFixedHeight(130);
+    m_testTimelineCanvas->setFocusPolicy(Qt::NoFocus);
+    connect(m_testTimelineCanvas, &EditorTimelineCanvas::seekRequested, this, [this](int targetMs) {
+        handleSeekRequested(targetMs);
+        if (m_testTimelineCanvas) {
+            m_testTimelineCanvas->setCurrentTime(m_currentChartTimeMs);
+        }
+        if (m_testStartCursorBtn) {
+            m_testStartCursorBtn->setText(QStringLiteral("С курсора (%1)")
+                .arg(formatMsToTime(static_cast<int>(qMax(0.0, m_currentChartTimeMs)))));
+        }
+    });
+    scrubberLayout->addWidget(m_testTimelineCanvas);
+    idleLayout->addWidget(scrubberCard);
+
+    idleLayout->addStretch(1);
+
+    auto *idleCard = new QFrame(idlePage);
+    idleCard->setStyleSheet(Theme::editorCardStyle());
+    idleCard->setFixedWidth(560);
+
+    auto *cardLayout = new QVBoxLayout(idleCard);
+    cardLayout->setContentsMargins(28, 26, 28, 26);
+    cardLayout->setSpacing(14);
+    cardLayout->setAlignment(Qt::AlignCenter);
+
+    auto *titleLbl = new QLabel(QStringLiteral("Тестирование карты"), idleCard);
+    titleLbl->setStyleSheet(Theme::cardHeaderStyle());
+    titleLbl->setAlignment(Qt::AlignCenter);
+    cardLayout->addWidget(titleLbl);
+
+    m_testMapInfoLabel = new QLabel(idleCard);
+    m_testMapInfoLabel->setStyleSheet(Theme::secondaryLabelStyle());
+    m_testMapInfoLabel->setAlignment(Qt::AlignCenter);
+    m_testMapInfoLabel->setWordWrap(true);
+    cardLayout->addWidget(m_testMapInfoLabel);
+
+    m_testLastResultLabel = new QLabel(idleCard);
+    m_testLastResultLabel->setStyleSheet(Theme::accentLabelStyle());
+    m_testLastResultLabel->setAlignment(Qt::AlignCenter);
+    m_testLastResultLabel->setWordWrap(true);
+    m_testLastResultLabel->setVisible(false);
+    cardLayout->addWidget(m_testLastResultLabel);
+
+    m_testKeysHintLabel = new QLabel(idleCard);
+    m_testKeysHintLabel->setStyleSheet(Theme::secondaryLabelStyle());
+    m_testKeysHintLabel->setAlignment(Qt::AlignCenter);
+    cardLayout->addWidget(m_testKeysHintLabel);
+
+    auto *actionsRow = new QHBoxLayout();
+    actionsRow->setSpacing(12);
+    actionsRow->setAlignment(Qt::AlignCenter);
+
+    auto *centerStartBtn = new QPushButton(QStringLiteral("Запустить с начала"), idleCard);
+    centerStartBtn->setFocusPolicy(Qt::NoFocus);
+    centerStartBtn->setCursor(Qt::PointingHandCursor);
+    centerStartBtn->setStyleSheet(Theme::primaryButtonStyle());
+    centerStartBtn->setFixedSize(190, 38);
+    connect(centerStartBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        startTestSession(0);
+    });
+    actionsRow->addWidget(centerStartBtn);
+
+    auto *centerCursorBtn = new QPushButton(QStringLiteral("Запустить с курсора"), idleCard);
+    centerCursorBtn->setFocusPolicy(Qt::NoFocus);
+    centerCursorBtn->setCursor(Qt::PointingHandCursor);
+    centerCursorBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    centerCursorBtn->setFixedSize(190, 38);
+    connect(centerCursorBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        startTestSession(static_cast<qint64>(qMax(0.0, m_currentChartTimeMs)));
+    });
+    actionsRow->addWidget(centerCursorBtn);
+
+    cardLayout->addLayout(actionsRow);
+    idleLayout->addWidget(idleCard, 0, Qt::AlignHCenter);
+    idleLayout->addStretch(1);
+    m_testStack->addWidget(idlePage);
+
+    m_testGameplayWidget = new GameplayWidget(m_testStack);
+    connect(m_testGameplayWidget, &GameplayWidget::gameplayFinished,
+            this, &BeatmapEditorWidget::handleTestFinished);
+    connect(m_testGameplayWidget, &GameplayWidget::exitRequested, this, [this]() {
+        stopTestSession();
+    });
+    m_testStack->addWidget(m_testGameplayWidget);
+
+    rootLayout->addWidget(m_testStack, 1);
+    updateTestIdleSummary();
+    return page;
+}
+
+void BeatmapEditorWidget::updateTestIdleSummary()
+{
+    if (m_testMapInfoLabel) {
+        const QString title = m_currentBeatmap.meta.title.trimmed().isEmpty()
+            ? QStringLiteral("Без названия")
+            : m_currentBeatmap.meta.title;
+        m_testMapInfoLabel->setText(
+            QStringLiteral("%1 (%2)  |  Нот: %3  |  Скорость: %4x  |  HP Drain: %5x")
+                .arg(title, m_currentBeatmap.meta.difficultyName)
+                .arg(m_currentBeatmap.notes.size())
+                .arg(m_currentBeatmap.gameplay.scrollSpeed, 0, 'f', 1)
+                .arg(m_currentBeatmap.gameplay.hpDrainRate, 0, 'f', 1));
+    }
+    if (m_testStartCursorBtn) {
+        m_testStartCursorBtn->setText(QStringLiteral("С курсора (%1)")
+            .arg(formatMsToTime(static_cast<int>(qMax(0.0, m_currentChartTimeMs)))));
+    }
+    if (m_testKeysHintLabel) {
+        const QString prim = SettingsManager::keyToString(SettingsManager::instance().primaryKey());
+        const QString sec = SettingsManager::keyToString(SettingsManager::instance().secondaryKey());
+        m_testKeysHintLabel->setText(
+            QStringLiteral("Клавиши: %1 / %2   |   Пауза / Выход: Esc   |   Полный экран: F11").arg(prim, sec));
+    }
+    if (m_testTimelineCanvas) {
+        m_testTimelineCanvas->setNotes(m_currentBeatmap.notes);
+        m_testTimelineCanvas->setBpm(m_currentBeatmap.meta.bpm);
+        m_testTimelineCanvas->setAudioOffset(m_currentBeatmap.meta.audioOffset);
+        m_testTimelineCanvas->setQuantDivisor(m_timelineCanvas ? m_timelineCanvas->quantDivisor() : 4);
+        m_testTimelineCanvas->setTotalDuration(m_totalDurationMs);
+        m_testTimelineCanvas->setWaveform(m_waveform);
+        m_testTimelineCanvas->setCurrentTime(m_currentChartTimeMs);
+        if (m_timelineCanvas) {
+            m_testTimelineCanvas->setScrollTimePrecise(m_timelineCanvas->scrollTimePrecise());
+        }
+    }
+}
+
+void BeatmapEditorWidget::setTestFullscreenActive(bool active)
+{
+    m_isTestFullscreenActive = active;
+    if (m_headerContainer) {
+        m_headerContainer->setVisible(!active);
+    }
+    if (m_testControlBar) {
+        m_testControlBar->setVisible(!active);
+    }
+    if (m_rootLayout) {
+        if (active) {
+            m_rootLayout->setContentsMargins(0, 0, 0, 0);
+            m_rootLayout->setSpacing(0);
+        } else {
+            m_rootLayout->setContentsMargins(12, 10, 12, 12);
+            m_rootLayout->setSpacing(8);
+        }
+    }
+    if (m_testRootLayout) {
+        m_testRootLayout->setSpacing(active ? 0 : 10);
+    }
+}
+
+void BeatmapEditorWidget::startTestSession(qint64 startTimeMs)
+{
+    if (!m_testGameplayWidget || !m_testStack) {
+        return;
+    }
+
+    if (m_currentBeatmap.notes.isEmpty()) {
+        if (m_testStatusLabel) {
+            m_testStatusLabel->setText(QStringLiteral("Добавьте хотя бы одну ноту для теста"));
+        }
+        return;
+    }
+
+    if (isPlaybackActive()) {
+        pausePlayback();
+    }
+
+    Beatmap testMap = m_currentBeatmap;
+    if (!m_sourceAudioPath.isEmpty()) {
+        testMap.extractedAudioPath = m_sourceAudioPath;
+    }
+
+    const bool noFail = m_testNoFailCheck ? m_testNoFailCheck->isChecked() : true;
+    const bool autoPlay = m_testAutoPlayCheck ? m_testAutoPlayCheck->isChecked() : false;
+    const bool fullscreenTest = m_testFullscreenCheck ? m_testFullscreenCheck->isChecked() : false;
+
+    m_testStack->setCurrentIndex(1);
+    setTestFullscreenActive(fullscreenTest);
+    if (m_testStopBtn) {
+        m_testStopBtn->setEnabled(true);
+    }
+    if (m_testStatusLabel) {
+        m_testStatusLabel->setText(startTimeMs > 0
+            ? QStringLiteral("Тест с %1").arg(formatMsToTime(static_cast<int>(startTimeMs)))
+            : QStringLiteral("Тест с начала"));
+    }
+
+    m_testGameplayWidget->startMap(testMap, startTimeMs, noFail, autoPlay);
+    m_testGameplayWidget->setFocus();
+}
+
+void BeatmapEditorWidget::stopTestSession()
+{
+    setTestFullscreenActive(false);
+    if (m_testGameplayWidget) {
+        m_testGameplayWidget->stopGame();
+    }
+    if (m_testStack) {
+        m_testStack->setCurrentIndex(0);
+    }
+    if (m_testStopBtn) {
+        m_testStopBtn->setEnabled(false);
+    }
+    if (m_testStatusLabel) {
+        m_testStatusLabel->setText(QStringLiteral("Готово к тесту"));
+    }
+    updateTestIdleSummary();
+}
+
+void BeatmapEditorWidget::handleTestFinished(const GameResult &result)
+{
+    setTestFullscreenActive(false);
+    if (m_testGameplayWidget) {
+        m_testGameplayWidget->stopGame();
+    }
+    if (m_testStack) {
+        m_testStack->setCurrentIndex(0);
+    }
+    if (m_testStopBtn) {
+        m_testStopBtn->setEnabled(false);
+    }
+    if (m_testStatusLabel) {
+        m_testStatusLabel->setText(QStringLiteral("Тест завершен"));
+    }
+    if (m_testLastResultLabel) {
+        m_testLastResultLabel->setText(
+            QStringLiteral("Итог: %1  |  Точность: %2%  |  Макс. комбо: %3x\n300: %4   200: %5   100: %6   Промахи: %7")
+                .arg(result.rank)
+                .arg(result.accuracy, 0, 'f', 2)
+                .arg(result.maxCombo)
+                .arg(result.count300)
+                .arg(result.count200)
+                .arg(result.count100)
+                .arg(result.countMiss));
+        m_testLastResultLabel->setVisible(true);
+    }
+    updateTestIdleSummary();
+}
+
 void BeatmapEditorWidget::updateCoverPreview()
 {
     if (!m_descCoverPreview) return;
@@ -1462,13 +1888,13 @@ void BeatmapEditorWidget::updateCoverPreview()
     }
 
     if (!pix.isNull()) {
-        QPixmap scaled = pix.scaled(200, 200, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        int cx = (scaled.width() - 200) / 2;
-        int cy = (scaled.height() - 200) / 2;
-        QPixmap cropped = scaled.copy(cx, cy, 200, 200);
-        m_descCoverPreview->setPixmap(cropped);
+        m_descCoverPreview->setStyleSheet(QStringLiteral("border: none; background: transparent;"));
+        m_descCoverPreview->setPixmap(CoverManager::createRoundedThumbnail(pix, 200, 12));
     } else {
         m_descCoverPreview->clear();
+        m_descCoverPreview->setStyleSheet(QStringLiteral(
+            "border: 2px solid #7d44cf; border-radius: 12px; background: rgba(20, 14, 34, 180);"
+        ));
         m_descCoverPreview->setText(QStringLiteral("Нет обложки"));
     }
 }
@@ -1476,6 +1902,14 @@ void BeatmapEditorWidget::updateCoverPreview()
 void BeatmapEditorWidget::handleTabChanged(int index)
 {
     AudioManager::instance().playClickSound();
+    if (index != 3) {
+        stopTestSession();
+    } else {
+        if (isPlaybackActive()) {
+            pausePlayback();
+        }
+        updateTestIdleSummary();
+    }
     m_editorStack->setCurrentIndex(index);
     if (m_editorToolbar) {
         m_editorToolbar->setVisible(index == 0);
@@ -1524,6 +1958,7 @@ bool BeatmapEditorWidget::hasUnsavedChanges() const
 bool BeatmapEditorWidget::maybeSaveAndExit()
 {
     if (!hasUnsavedChanges()) {
+        stopTestSession();
         emit backRequested();
         return true;
     }
@@ -1538,12 +1973,14 @@ bool BeatmapEditorWidget::maybeSaveAndExit()
             }
             bool saved = handleSaveMap();
             if (saved) {
+                stopTestSession();
                 emit backRequested();
                 return true;
             }
             // Сохранение не удалось: остаемся в редакторе, предотвращая потерю изменений
             return false;
         } else if (dialog.promptResult() == SavePromptDialog::Result::Discard) {
+            stopTestSession();
             emit backRequested();
             return true;
         }
@@ -1626,6 +2063,10 @@ void BeatmapEditorWidget::setMapDuration(int durationMs)
 
 void BeatmapEditorWidget::loadBeatmap(const Beatmap &beatmap, const QString &audioPath, const QString &coverPath)
 {
+    stopTestSession();
+    if (m_testLastResultLabel) {
+        m_testLastResultLabel->setVisible(false);
+    }
     stopPlayback();
     if (m_mediaPlayer) {
         m_mediaPlayer->setPosition(0);
@@ -2753,6 +3194,22 @@ void BeatmapEditorWidget::handleExportBkey()
 
 void BeatmapEditorWidget::keyPressEvent(QKeyEvent *event)
 {
+    if (m_editorStack && m_editorStack->currentIndex() == 3) {
+        if (event->key() == Qt::Key_F11 && !event->isAutoRepeat()
+            && m_testStack && m_testStack->currentIndex() == 1) {
+            const bool nextFs = !m_isTestFullscreenActive;
+            setTestFullscreenActive(nextFs);
+            if (m_testFullscreenCheck) {
+                const QSignalBlocker blocker(m_testFullscreenCheck);
+                m_testFullscreenCheck->setChecked(nextFs);
+            }
+            event->accept();
+            return;
+        }
+        QWidget::keyPressEvent(event);
+        return;
+    }
+
     // Ctrl+S quick save
     Qt::Key normKey = SettingsManager::normalizeKey(event);
     if ((event->modifiers() & Qt::ControlModifier)) {

@@ -35,6 +35,9 @@ struct GameplayNote {
     NoteData data;
     bool isHit = false;
     bool isMissed = false;
+    qreal hitAnimElapsedMs = 0.0;
+    double hitTrackTimeMs = 0.0;
+    QColor hitColor;
 };
 
 /**
@@ -46,6 +49,14 @@ struct FloatingJudgment {
     qreal yOffset = 0.0;
     qreal opacity = 1.0;
     qreal elapsedMs = 0.0;
+};
+
+struct HitEffect
+{
+    QColor color;
+    qreal elapsedMs = 0.0;
+    qreal durationMs = 260.0;
+    qreal angleOffset = 0.0;
 };
 
 /**
@@ -63,7 +74,13 @@ public:
     /**
      * @brief Запустить раунд игры по выбранной карте.
      */
-    void startMap(const Beatmap &beatmap);
+    void startMap(const Beatmap &beatmap,
+                  qint64 startFromMs = 0,
+                  bool noFailMode = false,
+                  bool autoPlayMode = false);
+
+    void setNoFailMode(bool enabled) { m_noFailMode = enabled; }
+    void setAutoPlayMode(bool enabled) { m_autoPlayMode = enabled; }
 
     /**
      * @brief Приостановить игровой процесс.
@@ -132,9 +149,11 @@ private slots:
 private:
     void updateTrackGeometry();
     void handleHitAction();
+    void processAutoPlay(qint64 currentMs);
     void checkAutoMisses(qint64 currentMs);
     void checkGameCompletion(qint64 currentMs);
     void spawnFloatingJudgment(const QString &text, const QColor &color);
+    void spawnHitEffect(const QColor &color);
     void finishGame(bool failed);
     void showPauseDialog();
     void startResumeCountdown(int count = 3);
@@ -177,6 +196,9 @@ private:
     bool m_isPaused = false;
     bool m_isCountingDown = false;
     int m_countdownNumber = 0;
+    qint64 m_startFromMs = 0;
+    bool m_noFailMode = false;
+    bool m_autoPlayMode = false;
 
     // Вступительная задержка (1 секунда до старта музыки со свободным движением нот)
     bool m_isLeadIn = false;
@@ -202,8 +224,12 @@ private:
     mutable double m_lastRenderedTrackTimeMs = -999999.0; // 1000 мс время долета ноты по ТЗ 4.7.1.3
 
 
-    // Всплывающие оценки точности
+    // Всплывающие оценки точности и анимация попаданий
     QList<FloatingJudgment> m_floatingJudgments;
+    QList<HitEffect> m_hitEffects;
+    qreal m_hitTargetPulse = 0.0;
+    QColor m_hitPulseColor;
+    bool m_hitAnimationsEnabled = true;
     InGamePauseOverlay *m_pauseOverlay = nullptr;
     InGameFailOverlay *m_failOverlay = nullptr;
 };

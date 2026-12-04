@@ -86,6 +86,12 @@ void AudioManager::initSoundEffects()
     m_clearPlayer->setAudioOutput(m_clearOutput);
     m_clearPlayer->setLoops(QMediaPlayer::Once);
     m_clearPlayer->setSource(QUrl(AudioPaths::SFX_CLEAR));
+
+    m_introOutput = new QAudioOutput(this);
+    m_introPlayer = new QMediaPlayer(this);
+    m_introPlayer->setAudioOutput(m_introOutput);
+    m_introPlayer->setLoops(QMediaPlayer::Once);
+    m_introPlayer->setSource(QUrl(AudioPaths::SFX_INTRO));
 }
 
 QUrl AudioManager::resolveUrl(const QString &sourcePath) const
@@ -248,6 +254,23 @@ void AudioManager::stopClearSound()
     }
 }
 
+void AudioManager::playIntroJingle()
+{
+    if (!m_introPlayer) {
+        return;
+    }
+    updateVolumes();
+    m_introPlayer->setPosition(0);
+    m_introPlayer->play();
+}
+
+void AudioManager::stopIntroJingle()
+{
+    if (m_introPlayer) {
+        m_introPlayer->stop();
+    }
+}
+
 void AudioManager::playClickSound()
 {
     if (m_clickDebounceTimer.isValid() && m_clickDebounceTimer.elapsed() < 120) {
@@ -280,6 +303,10 @@ void AudioManager::updateVolumes()
 
     if (m_clearOutput) {
         m_clearOutput->setVolume(effectiveSfx);
+    }
+
+    if (m_introOutput) {
+        m_introOutput->setVolume(effectiveSfx);
     }
 
     QSoundEffect* allSfx[] = {

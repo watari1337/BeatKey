@@ -31,9 +31,12 @@ public:
     explicit MainMenuWidget(QWidget *parent = nullptr);
     ~MainMenuWidget() override = default;
 
+    bool isIntroFlybyRunning() const;
+
 public slots:
     void refreshProfileInfo();
     void playIntroAnimation();
+    void skipIntroAnimation();
     void playReturnAnimation();
     void toggleExitPrompt();
     void closeExitPromptImmediate();
@@ -78,8 +81,11 @@ private:
     QVariantAnimation *m_exitFadeAnim;
     bool m_hasPlayedIntro = false;
     bool m_playingInitialIntro = false;
+    bool m_menuMusicStartedInIntro = false;
+    qreal m_entranceProgress = 0.0;
     bool m_exitPromptOpen = false;
     bool m_isExiting = false;
+    qreal m_exitDrawerProgress = 0.0;
 };
 
 #endif // MAINMENUWIDGET_H

@@ -45,6 +45,8 @@ public:
     void setScrollTimePrecise(double timeMs);
     void setActiveTool(EditorTool tool);
     void setWaveform(const AudioWaveform *waveform);
+    void setReadOnly(bool readOnly) { m_readOnly = readOnly; update(); }
+    bool isReadOnly() const { return m_readOnly; }
 
     // Selection
     void setSelectedNoteIndex(int index);
@@ -174,6 +176,7 @@ private:
     // Viewport
     double m_pixelsPerSecond;
     QTimer *m_edgeScrollTimer = nullptr;
+    bool m_readOnly = false;
 };
 
 #endif // EDITORTIMELINECANVAS_H

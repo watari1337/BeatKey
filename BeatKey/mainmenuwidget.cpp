@@ -205,15 +205,226 @@ public:
         syncVisibility();
     }
 
+    void setIntroFlyby(qreal darkAlpha, qreal logoProgress, qreal logoAlpha, const QPixmap &logoPixmap)
+    {
+        m_introDarkAlpha = qBound(0.0, darkAlpha, 1.0);
+        m_introLogoProgress = qBound(0.0, logoProgress, 1.0);
+        m_introLogoAlpha = qBound(0.0, logoAlpha, 1.0);
+        if (!logoPixmap.isNull() && m_introLogo.isNull()) {
+            m_introLogo = logoPixmap;
+            m_cachedIntroLogo = QPixmap();
+        }
+        syncVisibility();
+    }
+
+    void setInputBlocked(bool blocked)
+    {
+        m_blockInput = blocked;
+        setAttribute(Qt::WA_TransparentForMouseEvents, !blocked);
+        syncVisibility();
+    }
+
 protected:
+    void mousePressEvent(QMouseEvent *event) override
+    {
+        if (m_blockInput) {
+            event->accept();
+            return;
+        }
+        QWidget::mousePressEvent(event);
+    }
+
     void paintEvent(QPaintEvent *event) override
     {
         Q_UNUSED(event);
-        if (m_flashAlpha <= 0.004 && m_exitFadeAlpha <= 0.004) {
+        if (m_flashAlpha <= 0.004 && m_exitFadeAlpha <= 0.004
+            && m_introDarkAlpha <= 0.004 && m_introLogoAlpha <= 0.004) {
             return;
         }
 
         QPainter painter(this);
+
+        if (m_introDarkAlpha > 0.004) {
+            QColor dark = Theme::Colors::MenuExitFadeOverlay;
+            dark.setAlpha(qRound(255.0 * m_introDarkAlpha));
+            painter.fillRect(rect(), dark);
+        }
+
+        if (m_introLogoAlpha > 0.004 && !m_introLogo.isNull()) {
+            const qreal dpr = devicePixelRatioF();
+            const QSize targetPx(qRound(width() * 0.84 * dpr), qRound(height() * 0.46 * dpr));
+            if (targetPx.width() > 0 && targetPx.height() > 0) {
+                if (m_cachedIntroLogo.isNull() || m_cachedIntroTargetSize != targetPx) {
+                    m_cachedIntroTargetSize = targetPx;
+                    m_cachedIntroLogo = m_introLogo.scaled(targetPx, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+                    m_cachedIntroLogo.setDevicePixelRatio(dpr);
+                }
+
+                const qreal drawW = m_cachedIntroLogo.width() / dpr;
+                const qreal drawH = m_cachedIntroLogo.height() / dpr;
+                const qreal u = m_introLogoProgress;
+                // Плавное кинематографическое скольжение и единый ровный масштаб без рывков
+                const qreal glideProgress = 0.26 * u + 0.74 * (1.0 - std::pow(1.0 - u, 3.4));
+                const qreal startX = -drawW * 0.55;
+                const qreal endX = width() * 0.54;
+                const qreal cx = startX + (endX - startX) * glideProgress;
+                const qreal cy = height() * 0.5;
+                const qreal scale = 0.92 + 0.14 * (1.0 - std::pow(1.0 - u, 2.2));
+                const qreal trailStrength = qBound(0.18, 1.0 - u * 0.82, 1.0);
+
+                painter.save();
+                painter.setRenderHint(QPainter::Antialiasing, true);
+                painter.setRenderHint(QPainter::SmoothPixmapTransform, true);
+
+                // 1. Вытянутое вдоль всего логотипа бесшовное свечение
+                {
+                    painter.save();
+                    const qreal sx = 2.6;
+                    painter.translate(cx, cy);
+                    painter.scale(sx, 1.0);
+                    const qreal glowRadius = qMax(width() / sx, static_cast<qreal>(height())) * 0.52;
+                    QRadialGradient glow(QPointF(0.0, 0.0), glowRadius);
+                    QColor glowCore = Theme::Colors::AccentPurpleLight;
+                    glowCore.setAlpha(qRound(62.0 * m_introLogoAlpha));
+                    QColor glowMid = Theme::Colors::AccentPurple;
+                    glowMid.setAlpha(qRound(26.0 * m_introLogoAlpha));
+                    QColor glowEdge = Theme::Colors::AccentPurple;
+                    glowEdge.setAlpha(0);
+                    glow.setColorAt(0.0, glowCore);
+                    glow.setColorAt(0.45, glowMid);
+                    glow.setColorAt(1.0, glowEdge);
+                    painter.fillRect(QRectF(-cx / sx, -cy, width() / sx, height()), glow);
+                    painter.restore();
+                }
+
+                // 2. Парящие частицы-ромбики и тонкие скоростные линии
+                {
+                    struct Particle { qreal x0; qreal y0; qreal speedX; qreal driftY; qreal size; qreal alpha; };
+                    static const Particle particles[] = {
+                        { 0.12, 0.24, 0.22, -0.04, 4.5, 0.38 },
+                        { 0.25, 0.72, 0.18,  0.03, 3.5, 0.30 },
+                        { 0.34, 0.31, 0.28, -0.02, 5.0, 0.42 },
+                        { 0.48, 0.68, 0.20,  0.04, 4.0, 0.34 },
+                        { 0.55, 0.22, 0.24, -0.03, 3.5, 0.28 },
+                        { 0.67, 0.76, 0.19,  0.02, 4.5, 0.35 },
+                        { 0.76, 0.36, 0.26, -0.03, 3.8, 0.32 },
+                        { 0.84, 0.61, 0.21,  0.03, 5.0, 0.40 },
+                        { 0.18, 0.52, 0.30, -0.02, 3.2, 0.26 },
+                        { 0.42, 0.44, 0.25,  0.02, 4.2, 0.30 }
+                    };
+                    painter.setPen(Qt::NoPen);
+                    for (const auto &pt : particles) {
+                        const qreal px = width() * std::fmod(pt.x0 + u * pt.speedX, 1.0);
+                        const qreal py = height() * (pt.y0 + u * pt.driftY);
+                        QColor pc = Theme::Colors::AccentPurpleLight;
+                        pc.setAlpha(qRound(255.0 * pt.alpha * m_introLogoAlpha));
+                        painter.setBrush(pc);
+                        QPolygonF diamond;
+                        diamond << QPointF(px, py - pt.size)
+                                << QPointF(px + pt.size, py)
+                                << QPointF(px, py + pt.size)
+                                << QPointF(px - pt.size, py);
+                        painter.drawPolygon(diamond);
+                    }
+
+                    struct SpeedLine { qreal yRel; qreal len; qreal speed; qreal alpha; qreal thickness; };
+                    static const SpeedLine lines[] = {
+                        { 0.26, 220.0, 1.45, 0.16, 1.4 },
+                        { 0.35, 140.0, 1.15, 0.11, 1.0 },
+                        { 0.44, 280.0, 1.65, 0.20, 1.6 },
+                        { 0.56, 185.0, 1.30, 0.14, 1.2 },
+                        { 0.65, 250.0, 1.55, 0.18, 1.5 },
+                        { 0.74, 130.0, 1.10, 0.10, 1.0 }
+                    };
+                    for (const auto &ln : lines) {
+                        const qreal span = width() + ln.len * 2.0;
+                        const qreal lx = -ln.len + std::fmod(u * ln.speed, 1.0) * span;
+                        const qreal ly = height() * ln.yRel;
+                        QLinearGradient lineGrad(lx, ly, lx + ln.len, ly);
+                        QColor c0 = Theme::Colors::AccentPurpleLight;
+                        c0.setAlpha(0);
+                        QColor c1 = Theme::Colors::AccentPurpleLight;
+                        c1.setAlpha(qRound(255.0 * ln.alpha * m_introLogoAlpha));
+                        lineGrad.setColorAt(0.0, c0);
+                        lineGrad.setColorAt(0.75, c1);
+                        lineGrad.setColorAt(1.0, c0);
+                        painter.setPen(QPen(QBrush(lineGrad), ln.thickness, Qt::SolidLine, Qt::RoundCap));
+                        painter.drawLine(QPointF(lx, ly), QPointF(lx + ln.len, ly));
+                    }
+                }
+
+                // 5. Шлейф движения и сам логотип с бликом
+                painter.translate(cx, cy);
+                painter.scale(scale, scale);
+
+                painter.setOpacity(m_introLogoAlpha * 0.06 * trailStrength);
+                painter.drawPixmap(QPointF(-58.0 * trailStrength - drawW * 0.5, -drawH * 0.5), m_cachedIntroLogo);
+                painter.setOpacity(m_introLogoAlpha * 0.14 * trailStrength);
+                painter.drawPixmap(QPointF(-26.0 * trailStrength - drawW * 0.5, -drawH * 0.5), m_cachedIntroLogo);
+
+                const qreal glintT = (u >= 0.20 && u <= 0.92) ? ((u - 0.20) / 0.72) : -1.0;
+                if (glintT > 0.0 && glintT < 1.0) {
+                    QPixmap glintFrame(m_cachedIntroLogo.size());
+                    glintFrame.setDevicePixelRatio(dpr);
+                    glintFrame.fill(Qt::transparent);
+
+                    QPainter fp(&glintFrame);
+                    fp.setRenderHint(QPainter::Antialiasing, true);
+                    fp.setRenderHint(QPainter::SmoothPixmapTransform, true);
+                    fp.drawPixmap(0, 0, m_cachedIntroLogo);
+                    fp.setCompositionMode(QPainter::CompositionMode_SourceAtop);
+
+                    const qreal span = drawW + 240.0;
+                    const qreal gx = -120.0 + span * glintT;
+                    QLinearGradient beam(gx - 90.0, 0.0, gx + 90.0, 60.0);
+                    QColor glintCore = Theme::Colors::MenuLogoGlintCore;
+                    QColor glintSoft = glintCore;
+                    glintSoft.setAlpha(qRound(glintCore.alpha() * 0.45));
+                    QColor glintZero = glintCore;
+                    glintZero.setAlpha(0);
+                    beam.setColorAt(0.0, glintZero);
+                    beam.setColorAt(0.3, glintSoft);
+                    beam.setColorAt(0.5, glintCore);
+                    beam.setColorAt(0.7, glintSoft);
+                    beam.setColorAt(1.0, glintZero);
+                    fp.fillRect(QRectF(0.0, 0.0, drawW, drawH), beam);
+                    fp.end();
+
+                    painter.setOpacity(m_introLogoAlpha);
+                    painter.drawPixmap(QPointF(-drawW * 0.5, -drawH * 0.5), glintFrame);
+                } else {
+                    painter.setOpacity(m_introLogoAlpha);
+                    painter.drawPixmap(QPointF(-drawW * 0.5, -drawH * 0.5), m_cachedIntroLogo);
+                }
+                painter.restore();
+
+                // Быстро исчезающее стартовое затемнение из полной темноты (в 2 раза мягче)
+                if (u < 0.40) {
+                    const qreal k = u / 0.40;
+                    const qreal blackAlpha = (1.0 - k) * (1.0 - k);
+                    QColor startVeil = Theme::Colors::MenuExitFadeOverlay;
+                    startVeil.setAlpha(qRound(255.0 * blackAlpha));
+                    painter.fillRect(rect(), startVeil);
+                }
+
+                // Быстрое осветление в конце пролета для плавного перехода во вспышку
+                if (u > 0.78) {
+                    const qreal k = (u - 0.78) / 0.22;
+                    const qreal preFlash = k * k;
+                    const QPointF focal(width() * 0.5, height() * 0.34);
+                    const qreal radius = qMax(width(), height()) * 0.78;
+                    QRadialGradient flash(focal, radius);
+                    QColor core = Theme::Colors::MenuStartupFlashCore;
+                    core.setAlpha(qRound(core.alpha() * preFlash));
+                    QColor edge = Theme::Colors::MenuStartupFlashEdge;
+                    edge.setAlpha(qRound(edge.alpha() * preFlash));
+                    flash.setColorAt(0.0, core);
+                    flash.setColorAt(0.55, lerpColor(core, edge, 0.55));
+                    flash.setColorAt(1.0, edge);
+                    painter.fillRect(rect(), flash);
+                }
+            }
+        }
 
         if (m_flashAlpha > 0.004) {
             const QPointF focal(width() * 0.5, height() * 0.34);
@@ -241,7 +452,8 @@ protected:
 private:
     void syncVisibility()
     {
-        if (m_flashAlpha <= 0.004 && m_exitFadeAlpha <= 0.004) {
+        if (!m_blockInput && m_flashAlpha <= 0.004 && m_exitFadeAlpha <= 0.004
+            && m_introDarkAlpha <= 0.004 && m_introLogoAlpha <= 0.004) {
             hide();
         } else {
             if (!isVisible()) {
@@ -254,6 +466,13 @@ private:
 
     qreal m_flashAlpha = 0.0;
     qreal m_exitFadeAlpha = 0.0;
+    qreal m_introDarkAlpha = 0.0;
+    qreal m_introLogoProgress = 0.0;
+    qreal m_introLogoAlpha = 0.0;
+    bool m_blockInput = false;
+    QPixmap m_introLogo;
+    QPixmap m_cachedIntroLogo;
+    QSize m_cachedIntroTargetSize;
 };
 
 // ============================================================================
@@ -651,8 +870,15 @@ MainMenuWidget::MainMenuWidget(QWidget *parent)
     connect(m_entranceAnim, &QVariantAnimation::finished, this, [this]() {
         if (m_veilOverlay && !m_isExiting) {
             m_veilOverlay->setFlashAlpha(0.0);
+            m_veilOverlay->setIntroFlyby(0.0, 0.0, 0.0, QPixmap());
+            m_veilOverlay->setInputBlocked(false);
         }
         if (m_playingInitialIntro) {
+            m_playingInitialIntro = false;
+            if (!m_menuMusicStartedInIntro) {
+                m_menuMusicStartedInIntro = true;
+                AudioManager::instance().playMenuMusic();
+            }
             emit introAnimationFinished();
         }
     });
@@ -688,9 +914,6 @@ MainMenuWidget::MainMenuWidget(QWidget *parent)
 
     connect(&SettingsManager::instance(), &SettingsManager::nicknameChanged,
             this, &MainMenuWidget::refreshProfileInfo);
-
-    // Запускаем фоновую музыку главного меню
-    AudioManager::instance().playMenuMusic();
 }
 
 void MainMenuWidget::showEvent(QShowEvent *event)
@@ -717,14 +940,57 @@ void MainMenuWidget::resizeEvent(QResizeEvent *event)
     }
 }
 
+bool MainMenuWidget::isIntroFlybyRunning() const
+{
+    return m_playingInitialIntro
+        && m_entranceAnim
+        && m_entranceAnim->state() == QAbstractAnimation::Running
+        && m_entranceProgress < 0.45;
+}
+
 void MainMenuWidget::playIntroAnimation()
 {
     m_playingInitialIntro = true;
+    m_menuMusicStartedInIntro = false;
+    m_entranceProgress = 0.0;
+    setFocus(Qt::OtherFocusReason);
+    if (m_veilOverlay) {
+        m_veilOverlay->setInputBlocked(true);
+    }
+    AudioManager::instance().playIntroJingle();
     m_entranceAnim->stop();
     applyEntranceProgress(0.0, true);
-    m_entranceAnim->setDuration(1150);
+    m_entranceAnim->setDuration(2000);
     m_entranceAnim->setEasingCurve(QEasingCurve::Linear);
     m_entranceAnim->setStartValue(0.0);
+    m_entranceAnim->setEndValue(1.0);
+    m_entranceAnim->start();
+}
+
+void MainMenuWidget::skipIntroAnimation()
+{
+    if (!isIntroFlybyRunning()) {
+        return;
+    }
+
+    constexpr qreal FLYBY_END = 0.45;
+    m_entranceAnim->stop();
+    AudioManager::instance().stopIntroJingle();
+
+    if (!m_menuMusicStartedInIntro) {
+        m_menuMusicStartedInIntro = true;
+        AudioManager::instance().playMenuMusic();
+    }
+
+    if (m_veilOverlay) {
+        m_veilOverlay->setIntroFlyby(0.0, 1.0, 0.0, QPixmap());
+        m_veilOverlay->setInputBlocked(false);
+    }
+
+    applyEntranceProgress(FLYBY_END, true);
+    m_entranceAnim->setDuration(1100);
+    m_entranceAnim->setEasingCurve(QEasingCurve::Linear);
+    m_entranceAnim->setStartValue(FLYBY_END);
     m_entranceAnim->setEndValue(1.0);
     m_entranceAnim->start();
 }
@@ -735,6 +1001,8 @@ void MainMenuWidget::playReturnAnimation()
     m_entranceAnim->stop();
     if (m_veilOverlay) {
         m_veilOverlay->setFlashAlpha(0.0);
+        m_veilOverlay->setIntroFlyby(0.0, 0.0, 0.0, QPixmap());
+        m_veilOverlay->setInputBlocked(false);
     }
     applyEntranceProgress(0.0, false);
     m_entranceAnim->setDuration(150);
@@ -747,13 +1015,53 @@ void MainMenuWidget::playReturnAnimation()
 void MainMenuWidget::applyEntranceProgress(qreal progress, bool isInitialIntro)
 {
     const qreal t = qBound(0.0, progress, 1.0);
+    m_entranceProgress = t;
 
     if (isInitialIntro) {
+        constexpr qreal FLYBY_END = 0.45;
+
+        if (m_veilOverlay) {
+            if (t < FLYBY_END) {
+                const qreal flybyU = qBound(0.0, t / FLYBY_END, 1.0);
+                const qreal flybyAlpha = (flybyU < 0.12) ? (flybyU / 0.12) : 1.0;
+                m_veilOverlay->setInputBlocked(true);
+                m_veilOverlay->setIntroFlyby(1.0, flybyU, flybyAlpha, m_logoPixmap);
+            } else {
+                m_veilOverlay->setInputBlocked(false);
+                m_veilOverlay->setIntroFlyby(0.0, 1.0, 0.0, QPixmap());
+            }
+        }
+
+        if (!m_menuMusicStartedInIntro && t >= FLYBY_END) {
+            m_menuMusicStartedInIntro = true;
+            AudioManager::instance().playMenuMusic();
+        }
+
+        if (t < FLYBY_END) {
+            if (m_veilOverlay) {
+                m_veilOverlay->setFlashAlpha(0.0);
+            }
+            if (m_logoWidget) {
+                m_logoWidget->setAnimationState(0.0, 0.78, 16.0, -1.0, 0.0);
+            }
+            if (m_subtitleWidget) {
+                m_subtitleWidget->setAnimationState(0.0, 10.0);
+            }
+            for (MainMenuButton *btn : m_menuButtons) {
+                if (btn) {
+                    btn->setEntranceState(0.0, 16.0);
+                }
+            }
+            return;
+        }
+
+        const qreal t2 = qBound(0.0, (t - FLYBY_END) / (1.0 - FLYBY_END), 1.0);
+
         // 0. Мягкая световая вспышка (не сплошной и не слепящий белый)
         if (m_veilOverlay) {
             const qreal flashSpan = 0.42;
-            if (t < flashSpan) {
-                const qreal f = 1.0 - (t / flashSpan);
+            if (t2 < flashSpan) {
+                const qreal f = 1.0 - (t2 / flashSpan);
                 m_veilOverlay->setFlashAlpha(f * f);
             } else {
                 m_veilOverlay->setFlashAlpha(0.0);
@@ -761,17 +1069,17 @@ void MainMenuWidget::applyEntranceProgress(qreal progress, bool isInitialIntro)
         }
 
         // 1. Акцент на логотип: спокойное масштабирование, ореол и выразительный блик по буквам
-        const qreal logoT = qBound(0.0, t / 0.56, 1.0);
+        const qreal logoT = qBound(0.0, t2 / 0.56, 1.0);
         const QEasingCurve scaleCurve(QEasingCurve::OutBack);
         const QEasingCurve fadeCurve(QEasingCurve::OutCubic);
         const qreal logoScale = 0.78 + 0.22 * scaleCurve.valueForProgress(logoT);
-        const qreal logoAlpha = fadeCurve.valueForProgress(qBound(0.0, t / 0.34, 1.0));
+        const qreal logoAlpha = fadeCurve.valueForProgress(qBound(0.0, t2 / 0.34, 1.0));
         const qreal logoY = 16.0 * (1.0 - fadeCurve.valueForProgress(logoT));
-        const qreal shimmerT = (t >= 0.28 && t <= 0.96) ? ((t - 0.28) / 0.68) : -1.0;
+        const qreal shimmerT = (t2 >= 0.28 && t2 <= 0.96) ? ((t2 - 0.28) / 0.68) : -1.0;
 
         qreal glowAlpha = 0.0;
-        if (t >= 0.04 && t <= 0.88) {
-            const qreal gPhase = (t - 0.04) / 0.84;
+        if (t2 >= 0.04 && t2 <= 0.88) {
+            const qreal gPhase = (t2 - 0.04) / 0.84;
             glowAlpha = std::sin(gPhase * M_PI);
         }
 
@@ -780,14 +1088,14 @@ void MainMenuWidget::applyEntranceProgress(qreal progress, bool isInitialIntro)
         }
 
         if (m_subtitleWidget) {
-            const qreal subT = fadeCurve.valueForProgress(qBound(0.0, (t - 0.26) / 0.42, 1.0));
+            const qreal subT = fadeCurve.valueForProgress(qBound(0.0, (t2 - 0.26) / 0.42, 1.0));
             m_subtitleWidget->setAnimationState(subT, 10.0 * (1.0 - subT));
         }
 
         // 2. Кнопки: плавное каскадное появление после акцента на логотип
         for (int i = 0; i < m_menuButtons.size(); ++i) {
             const qreal startT = 0.36 + i * 0.08;
-            const qreal btnT = fadeCurve.valueForProgress(qBound(0.0, (t - startT) / 0.36, 1.0));
+            const qreal btnT = fadeCurve.valueForProgress(qBound(0.0, (t2 - startT) / 0.36, 1.0));
             if (m_menuButtons[i]) {
                 m_menuButtons[i]->setEntranceState(btnT, 16.0 * (1.0 - btnT));
             }
@@ -833,9 +1141,7 @@ void MainMenuWidget::openExitPrompt()
     if (m_exitBtn) {
         m_exitBtn->setText(QStringLiteral("Уверены?"));
     }
-    const qreal currentP = m_exitDrawerAnim->currentValue().isValid()
-        ? qBound(0.0, m_exitDrawerAnim->currentValue().toReal(), 1.0)
-        : 0.0;
+    const qreal currentP = m_exitDrawerProgress;
     m_exitDrawerAnim->stop();
     m_exitDrawerAnim->setDuration(210);
     m_exitDrawerAnim->setEasingCurve(QEasingCurve::OutCubic);
@@ -853,9 +1159,7 @@ void MainMenuWidget::cancelExitPrompt()
     if (m_exitBtn) {
         m_exitBtn->setText(QStringLiteral("Выйти"));
     }
-    const qreal currentP = m_exitDrawerAnim->currentValue().isValid()
-        ? qBound(0.0, m_exitDrawerAnim->currentValue().toReal(), 1.0)
-        : 1.0;
+    const qreal currentP = m_exitDrawerProgress;
     m_exitDrawerAnim->stop();
     m_exitDrawerAnim->setDuration(160);
     m_exitDrawerAnim->setEasingCurve(QEasingCurve::OutCubic);
@@ -877,6 +1181,7 @@ void MainMenuWidget::closeExitPromptImmediate()
 void MainMenuWidget::applyExitDrawerProgress(qreal progress)
 {
     const qreal p = qBound(0.0, progress, 1.0);
+    m_exitDrawerProgress = p;
     const bool visibleNow = (p > 0.005);
 
     if (m_exitDrawer) {

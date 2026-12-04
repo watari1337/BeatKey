@@ -28,6 +28,7 @@ SettingsManager::SettingsManager(QObject *parent)
     , m_bgDesatPercent(DEFAULT_BG_DESAT_PERCENT)
     , m_bgVignettePercent(DEFAULT_BG_VIGNETTE_PERCENT)
     , m_editorHitsoundsEnabled(true)
+    , m_hitAnimationsEnabled(DEFAULT_HIT_ANIMATIONS_ENABLED)
 {
     QString appDir = QCoreApplication::applicationDirPath();
     m_configPath = appDir + QDir::separator() + QStringLiteral("settings.ini");
@@ -91,6 +92,7 @@ void SettingsManager::loadSettings()
 
     // Editor Settings
     m_editorHitsoundsEnabled = settings.value(QStringLiteral("Editor/HitsoundsEnabled"), true).toBool();
+    m_hitAnimationsEnabled = settings.value(QStringLiteral("Graphics/HitAnimationsEnabled"), DEFAULT_HIT_ANIMATIONS_ENABLED).toBool();
 
     qDebug() << "[SettingsManager] Loaded config from" << m_configPath
              << "| Nickname:" << m_nickname
@@ -122,6 +124,7 @@ void SettingsManager::saveSettings()
     settings.setValue(QStringLiteral("Graphics/BgBlur"), m_bgBlurRadius);
     settings.setValue(QStringLiteral("Graphics/BgDesat"), m_bgDesatPercent);
     settings.setValue(QStringLiteral("Graphics/BgVignette"), m_bgVignettePercent);
+    settings.setValue(QStringLiteral("Graphics/HitAnimationsEnabled"), m_hitAnimationsEnabled);
     settings.setValue(QStringLiteral("Editor/HitsoundsEnabled"), m_editorHitsoundsEnabled);
 
     settings.sync();
@@ -146,6 +149,7 @@ void SettingsManager::resetToDefaults()
     m_bgDesatPercent = DEFAULT_BG_DESAT_PERCENT;
     m_bgVignettePercent = DEFAULT_BG_VIGNETTE_PERCENT;
     m_editorHitsoundsEnabled = true;
+    m_hitAnimationsEnabled = DEFAULT_HIT_ANIMATIONS_ENABLED;
 
     saveSettings();
 
@@ -159,6 +163,7 @@ void SettingsManager::resetToDefaults()
     emit bgDesatPercentChanged(m_bgDesatPercent);
     emit bgVignettePercentChanged(m_bgVignettePercent);
     emit editorHitsoundsEnabledChanged(m_editorHitsoundsEnabled);
+    emit hitAnimationsEnabledChanged(m_hitAnimationsEnabled);
     emit keyBindingsChanged(m_primaryKey, m_secondaryKey);
     emit fullscreenChanged(m_fullscreen);
     emit settingsReset();
@@ -542,5 +547,19 @@ void SettingsManager::setEditorHitsoundsEnabled(bool enabled)
         m_editorHitsoundsEnabled = enabled;
         saveSettings();
         emit editorHitsoundsEnabledChanged(m_editorHitsoundsEnabled);
+    }
+}
+
+bool SettingsManager::hitAnimationsEnabled() const
+{
+    return m_hitAnimationsEnabled;
+}
+
+void SettingsManager::setHitAnimationsEnabled(bool enabled)
+{
+    if (m_hitAnimationsEnabled != enabled) {
+        m_hitAnimationsEnabled = enabled;
+        saveSettings();
+        emit hitAnimationsEnabledChanged(m_hitAnimationsEnabled);
     }
 }

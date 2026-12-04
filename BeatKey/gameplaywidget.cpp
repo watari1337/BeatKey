@@ -658,6 +658,16 @@ GameplayWidget::GameplayWidget(QWidget *parent)
 
     m_gameLoopTimer->setTimerType(Qt::PreciseTimer);
     m_gameLoopTimer->setInterval(1); // 1 ms высокоточный опрос для максимальной плавности под любую герцовку (60/144/240 Гц)
+
+    m_hitAnimationsEnabled = SettingsManager::instance().hitAnimationsEnabled();
+    connect(&SettingsManager::instance(), &SettingsManager::hitAnimationsEnabledChanged,
+            this, [this](bool enabled) {
+        m_hitAnimationsEnabled = enabled;
+        if (!enabled) {
+            m_hitEffects.clear();
+            m_hitTargetPulse = 0.0;
+        }
+    });
     connect(m_gameLoopTimer, &QTimer::timeout, this, &GameplayWidget::onGameTick);
 
     connect(m_countdownTimer, &QTimer::timeout, this, &GameplayWidget::onCountdownTick);
@@ -668,7 +678,10 @@ GameplayWidget::~GameplayWidget()
     stopGame();
 }
 
-void GameplayWidget::startMap(const Beatmap &beatmap)
+void GameplayWidget::startMap(const Beatmap &beatmap,
+                              qint64 startFromMs,
+                              bool noFailMode,
+                              bool autoPlayMode)
 {
     stopGame();
 
@@ -678,14 +691,31 @@ void GameplayWidget::startMap(const Beatmap &beatmap)
     }
 
     m_beatmap = beatmap;
+    m_startFromMs = qMax<qint64>(0, startFromMs);
+    m_noFailMode = noFailMode;
+    m_autoPlayMode = autoPlayMode;
     m_notes.clear();
     m_lastNoteTimeMs = 0;
+
+    qint64 effectiveStartMs = (m_startFromMs > 0) ? qMax<qint64>(0, m_startFromMs - 1500) : 0;
+    bool hasRemainingNotes = false;
+    for (const auto &noteData : beatmap.notes) {
+        if (noteData.timeMs >= effectiveStartMs) {
+            hasRemainingNotes = true;
+            break;
+        }
+    }
+    if (!hasRemainingNotes) {
+        effectiveStartMs = 0;
+    }
 
     m_notes.reserve(beatmap.notes.size());
     for (const auto &noteData : beatmap.notes) {
         GameplayNote gn;
         gn.data = noteData;
-        gn.isHit = false;
+        const bool skipBeforeStart = (effectiveStartMs > 0 && noteData.timeMs < effectiveStartMs);
+        gn.isHit = skipBeforeStart;
+        gn.hitAnimElapsedMs = skipBeforeStart ? 9999.0 : 0.0;
         gn.isMissed = false;
         m_notes.append(gn);
         if (noteData.timeMs > m_lastNoteTimeMs) {
@@ -706,6 +736,9 @@ void GameplayWidget::startMap(const Beatmap &beatmap)
     m_isFinished = false;
     m_isPaused = false;
     m_floatingJudgments.clear();
+    m_hitEffects.clear();
+    m_hitTargetPulse = 0.0;
+    m_hitAnimationsEnabled = SettingsManager::instance().hitAnimationsEnabled();
 
     m_clockBaseMs = 0;
     m_lastMediaPos = -1;
@@ -721,13 +754,31 @@ void GameplayWidget::startMap(const Beatmap &beatmap)
     updateTrackGeometry();
     updateCachedBackground();
 
-    // Вступительная задержка в 1 секунду (1000 мс) перед стартом музыки:
-    // Ноты уже двигаются с правого края экрана, чтобы игрок успел подготовиться к первым нотам
-    m_isLeadIn = true;
-    m_audioStarted = false;
-    m_leadInElapsedMs = 0;
-    m_leadInClock.restart();
-    m_lastRenderedTrackTimeMs = -static_cast<double>(LEAD_IN_DURATION_MS);
+    if (effectiveStartMs > 0) {
+        const qint64 offset = SettingsManager::instance().audioOffsetMs();
+        const qint64 audioPosMs = qMax<qint64>(0, effectiveStartMs + offset);
+        m_isLeadIn = false;
+        m_audioStarted = true;
+        m_leadInElapsedMs = 0;
+        if (!m_beatmap.extractedAudioPath.isEmpty()) {
+            AudioManager::instance().stopMusic();
+            AudioManager::instance().playTrack(m_beatmap.extractedAudioPath, false);
+            AudioManager::instance().setPositionMs(audioPosMs);
+        }
+        m_clockBaseMs = audioPosMs;
+        m_lastMediaPos = -1;
+        m_audioClock.restart();
+        m_audioElapsedTimer.restart();
+        m_lastRenderedTrackTimeMs = static_cast<double>(effectiveStartMs);
+    } else {
+        // Вступительная задержка в 1 секунду (1000 мс) перед стартом музыки:
+        // Ноты уже двигаются с правого края экрана, чтобы игрок успел подготовиться к первым нотам
+        m_isLeadIn = true;
+        m_audioStarted = false;
+        m_leadInElapsedMs = 0;
+        m_leadInClock.restart();
+        m_lastRenderedTrackTimeMs = -static_cast<double>(LEAD_IN_DURATION_MS);
+    }
     m_frameClock.restart();
 
     m_gameLoopTimer->start();
@@ -791,6 +842,8 @@ void GameplayWidget::stopGame()
     AudioManager::instance().stopMusic();
     m_notes.clear();
     m_floatingJudgments.clear();
+    m_hitEffects.clear();
+    m_hitTargetPulse = 0.0;
     m_isFinished = true;
     m_isPaused = false;
     m_isLeadIn = false;
@@ -937,14 +990,20 @@ NoteRenderObject GameplayWidget::getNoteRenderObject(const NoteData &note,
     NoteRenderObject obj;
     double diffMs = static_cast<double>(note.timeMs) - currentTimeMs;
 
-    if (diffMs > m_travelTimeMs + 200.0 || diffMs < -200.0) {
+    // Базовая скорость калибрована под стандартную логическую ширину 1280 px (1920x1080 при 150% DPI):
+    // (1280 - 220 = 1060 px за 1000 мс = 1.06 px/мс)
+    constexpr qreal BASE_PIXELS_PER_MS = 1.06;
+    const double scrollMult = (m_beatmap.gameplay.scrollSpeed > 0.0)
+        ? m_beatmap.gameplay.scrollSpeed
+        : 1.0;
+    const qreal pixelsPerMs = BASE_PIXELS_PER_MS * scrollMult;
+    const qreal x = hitLineX + (diffMs * pixelsPerMs);
+
+    // Ноты появляются строго за правым краем и исчезают только после выхода за левый край экрана
+    if (x - NOTE_WIDTH / 2.0 > width() + 40.0 || x + NOTE_WIDTH / 2.0 < -40.0) {
         obj.isVisible = false;
         return obj;
     }
-
-    qreal distance = width() - hitLineX;
-    qreal pixelsPerMs = distance / m_travelTimeMs;
-    qreal x = hitLineX + (diffMs * pixelsPerMs);
 
     obj.rect = QRectF(x - NOTE_WIDTH / 2.0,
                       trackRect.center().y() - NOTE_HEIGHT / 2.0,
@@ -986,6 +1045,9 @@ void GameplayWidget::onGameTick()
 
     qint64 currentMs = currentTrackTimeMs();
 
+    if (m_autoPlayMode) {
+        processAutoPlay(currentMs);
+    }
     checkAutoMisses(currentMs);
     checkGameCompletion(currentMs);
 
@@ -1024,7 +1086,46 @@ void GameplayWidget::onGameTick()
         }
     }
 
+    if (m_hitTargetPulse > 0.0) {
+        m_hitTargetPulse = std::max<qreal>(0.0, m_hitTargetPulse - dtMs / 140.0);
+    }
+
+    for (auto it = m_hitEffects.begin(); it != m_hitEffects.end(); ) {
+        it->elapsedMs += dtMs;
+        if (it->elapsedMs >= it->durationMs) {
+            it = m_hitEffects.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    if (m_hitAnimationsEnabled) {
+        constexpr qreal HIT_NOTE_ANIM_MS = 170.0;
+        for (auto &note : m_notes) {
+            if (note.isHit && note.hitAnimElapsedMs < HIT_NOTE_ANIM_MS) {
+                note.hitAnimElapsedMs += dtMs;
+            }
+        }
+    }
+
     update();
+}
+
+void GameplayWidget::spawnHitEffect(const QColor &color)
+{
+    if (!m_hitAnimationsEnabled) {
+        return;
+    }
+
+    m_hitTargetPulse = 1.0;
+    m_hitPulseColor = color;
+
+    HitEffect fx;
+    fx.color = color;
+    fx.elapsedMs = 0.0;
+    fx.durationMs = 260.0;
+    fx.angleOffset = static_cast<qreal>((m_combo % 6)) * 0.35;
+    m_hitEffects.append(fx);
 }
 
 void GameplayWidget::loadNoteTexture()
@@ -1162,29 +1263,73 @@ void GameplayWidget::handleHitAction()
         m_score += hitScore;
 
         m_hp = qBound(0, m_hp + hpDelta, 100);
+        m_notes[bestIndex].hitAnimElapsedMs = 0.0;
+        m_notes[bestIndex].hitTrackTimeMs = currentTrackTimePreciseMs();
+        m_notes[bestIndex].hitColor = color;
         spawnFloatingJudgment(text, color);
+        spawnHitEffect(color);
 
-        if (m_hp <= 0) {
+        if (!m_noFailMode && m_hp <= 0) {
             finishGame(true);
         }
     } else {
-        // 4.7.5. Защита от спама клавиш вне зоны активных нот: -5 HP, сброс комбо, miss.wav
+        // 4.7.5. Защита от спама клавиш вне зоны активных нот: списание HP с учетом hpDrainRate
         if (m_combo >= 5) {
             AudioManager::instance().playComboBreakSound();
         }
         m_combo = 0;
-        m_hp = qMax(0, m_hp - 5);
+        const double drainMult = (m_beatmap.gameplay.hpDrainRate > 0.0)
+            ? m_beatmap.gameplay.hpDrainRate
+            : 1.0;
+        const int missHpLoss = qMax(1, static_cast<int>(std::round(5.0 * drainMult)));
+        m_hp = qMax(0, m_hp - missHpLoss);
         spawnFloatingJudgment(QStringLiteral("ПРОМАХ"), Theme::Colors::Danger);
         AudioManager::instance().playMissSound();
 
-        if (m_hp <= 0) {
+        if (!m_noFailMode && m_hp <= 0) {
             finishGame(true);
+        }
+    }
+}
+
+void GameplayWidget::processAutoPlay(qint64 currentMs)
+{
+    for (int i = 0; i < m_notes.size(); ++i) {
+        if (m_notes[i].isHit || m_notes[i].isMissed) {
+            continue;
+        }
+        if (currentMs >= m_notes[i].data.timeMs) {
+            m_notes[i].isHit = true;
+            m_notes[i].hitAnimElapsedMs = 0.0;
+            m_notes[i].hitTrackTimeMs = static_cast<double>(m_notes[i].data.timeMs);
+            m_notes[i].hitColor = Theme::Colors::AccentPurpleLight;
+
+            AudioManager::instance().playHitSound();
+            m_count300++;
+
+            const int comboBeforeHit = m_combo;
+            m_combo++;
+            if (m_combo > m_maxCombo) {
+                m_maxCombo = m_combo;
+            }
+
+            const double comboMultiplier = 1.0 + (std::min(comboBeforeHit, 100) / 25.0);
+            m_score += static_cast<int>(std::round(300.0 * comboMultiplier));
+            m_hp = qBound(0, m_hp + 2, 100);
+
+            spawnFloatingJudgment(QStringLiteral("ИДЕАЛЬНО"), Theme::Colors::AccentPurpleLight);
+            spawnHitEffect(Theme::Colors::AccentPurpleLight);
         }
     }
 }
 
 void GameplayWidget::checkAutoMisses(qint64 currentMs)
 {
+    const double drainMult = (m_beatmap.gameplay.hpDrainRate > 0.0)
+        ? m_beatmap.gameplay.hpDrainRate
+        : 1.0;
+    const int missHpLoss = qMax(1, static_cast<int>(std::round(5.0 * drainMult)));
+
     for (int i = 0; i < m_notes.size(); ++i) {
         if (!m_notes[i].isHit && !m_notes[i].isMissed) {
             if (currentMs - m_notes[i].data.timeMs > 120) {
@@ -1194,11 +1339,11 @@ void GameplayWidget::checkAutoMisses(qint64 currentMs)
                     AudioManager::instance().playComboBreakSound();
                 }
                 m_combo = 0;
-                m_hp = qMax(0, m_hp - 5); // Списание 5 HP по ТЗ 4.7.3.4
+                m_hp = qMax(0, m_hp - missHpLoss); // Списание 5 HP * hpDrainRate по ТЗ 4.7.3.4
                 spawnFloatingJudgment(QStringLiteral("ПРОМАХ"), Theme::Colors::Danger);
                 AudioManager::instance().playMissSound();
 
-                if (m_hp <= 0) {
+                if (!m_noFailMode && m_hp <= 0) {
                     finishGame(true);
                     return;
                 }
@@ -1324,6 +1469,10 @@ void GameplayWidget::keyPressEvent(QKeyEvent *event)
         return;
     }
 
+    if (m_autoPlayMode) {
+        return;
+    }
+
     // Проверяем соответствие клавишам из настроек
     Qt::Key primary = SettingsManager::instance().primaryKey();
     Qt::Key secondary = SettingsManager::instance().secondaryKey();
@@ -1372,7 +1521,7 @@ void GameplayWidget::handlePauseResumeReady()
 
 void GameplayWidget::handlePauseRestartReady()
 {
-    startMap(m_beatmap);
+    startMap(m_beatmap, m_startFromMs, m_noFailMode, m_autoPlayMode);
     repaint();
     setFocus();
 }
@@ -1384,7 +1533,7 @@ void GameplayWidget::handlePauseExitRequested()
 
 void GameplayWidget::handleFailRestartReady()
 {
-    startMap(m_beatmap);
+    startMap(m_beatmap, m_startFromMs, m_noFailMode, m_autoPlayMode);
     repaint();
     setFocus();
 }
@@ -1461,10 +1610,23 @@ void GameplayWidget::paintEvent(QPaintEvent *event)
     painter.drawLine(QPointF(0, centerY), QPointF(width(), centerY));
 
     // 3. Рамка зоны нажатия (полый прямоугольник той же формы, что и нота)
+    const qreal pulseEase = (m_hitAnimationsEnabled && m_hitTargetPulse > 0.0)
+        ? (1.0 - (1.0 - m_hitTargetPulse) * (1.0 - m_hitTargetPulse))
+        : 0.0;
     QRectF hitTargetRect(m_hitLineX - NOTE_WIDTH / 2.0,
                          centerY - NOTE_HEIGHT / 2.0,
                          NOTE_WIDTH,
                          NOTE_HEIGHT);
+
+    if (pulseEase > 0.0) {
+        QColor fillGlow = m_hitPulseColor;
+        fillGlow.setAlphaF(0.28 * pulseEase);
+        painter.save();
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(fillGlow);
+        painter.drawRoundedRect(hitTargetRect, 6, 6);
+        painter.restore();
+    }
 
     if (!m_scaledHitTargetPixmap.isNull()) {
         painter.drawPixmap(hitTargetRect, m_scaledHitTargetPixmap, m_scaledHitTargetPixmap.rect());
@@ -1475,6 +1637,61 @@ void GameplayWidget::paintEvent(QPaintEvent *event)
         painter.drawRoundedRect(hitTargetRect, 6, 6);
     }
 
+    if (m_hitAnimationsEnabled && !m_hitEffects.isEmpty()) {
+        painter.save();
+        for (const auto &fx : m_hitEffects) {
+            const qreal p = qBound(0.0, fx.elapsedMs / fx.durationMs, 1.0);
+            const qreal easeOut = 1.0 - (1.0 - p) * (1.0 - p);
+            const qreal alpha = (1.0 - p) * (1.0 - p);
+
+            // Мягкая вспышка в центре зоны нажатия
+            if (p < 0.6) {
+                const qreal flashAlpha = 0.42 * (1.0 - p / 0.6);
+                const qreal r = 24.0 + 22.0 * easeOut;
+                QRadialGradient grad(QPointF(m_hitLineX, centerY), r);
+                QColor innerColor = fx.color;
+                innerColor.setAlphaF(flashAlpha);
+                QColor outerColor = fx.color;
+                outerColor.setAlphaF(0.0);
+                grad.setColorAt(0.0, innerColor);
+                grad.setColorAt(1.0, outerColor);
+                painter.setPen(Qt::NoPen);
+                painter.setBrush(grad);
+                painter.drawEllipse(QPointF(m_hitLineX, centerY), r, r);
+            }
+
+            // Расширяющаяся ударная рамка
+            const qreal expandX = 16.0 * easeOut;
+            const qreal expandY = 20.0 * easeOut;
+            QRectF rippleRect(m_hitLineX - NOTE_WIDTH / 2.0 - expandX,
+                              centerY - NOTE_HEIGHT / 2.0 - expandY,
+                              NOTE_WIDTH + expandX * 2.0,
+                              NOTE_HEIGHT + expandY * 2.0);
+            QColor rippleColor = fx.color;
+            rippleColor.setAlphaF(0.85 * alpha);
+            painter.setBrush(Qt::NoBrush);
+            painter.setPen(QPen(rippleColor, 2.5 - 1.2 * easeOut));
+            painter.drawRoundedRect(rippleRect, 7.0 + 3.0 * easeOut, 7.0 + 3.0 * easeOut);
+
+            // Искры, разлетающиеся от центра попадания
+            constexpr int SPARK_COUNT = 6;
+            QColor sparkColor = fx.color.lighter(130);
+            sparkColor.setAlphaF(0.9 * alpha);
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(sparkColor);
+            for (int s = 0; s < SPARK_COUNT; ++s) {
+                const qreal angle = fx.angleOffset + (2.0 * 3.14159265358979323846 * s) / SPARK_COUNT;
+                const qreal distX = 14.0 + 28.0 * easeOut;
+                const qreal distY = 20.0 + 36.0 * easeOut;
+                const qreal sx = m_hitLineX + std::cos(angle) * distX;
+                const qreal sy = centerY + std::sin(angle) * distY;
+                const qreal dotR = 3.2 * (1.0 - 0.55 * easeOut);
+                painter.drawEllipse(QPointF(sx, sy), dotR, dotR);
+            }
+        }
+        painter.restore();
+    }
+
     // Подсказка назначенных клавиш под полым прямоугольником
     QString keyText = QStringLiteral("%1 / %2")
         .arg(SettingsManager::keyToString(SettingsManager::instance().primaryKey()),
@@ -1483,9 +1700,47 @@ void GameplayWidget::paintEvent(QPaintEvent *event)
     painter.setPen(Theme::Colors::AccentPurpleLight);
     painter.drawText(QRectF(m_hitLineX - 60, centerY + NOTE_HEIGHT / 2.0 + 8, 120, 24), Qt::AlignCenter, keyText);
 
-    // 4. Отрисовка летящих нот (вызов единой функции getNoteRenderObject со спрайтом из ресурсов)
+    // 4. Отрисовка летящих нот и анимации пораженных нот
+    constexpr qreal HIT_NOTE_ANIM_MS = 170.0;
     for (const auto &note : m_notes) {
-        if (note.isHit) continue;
+        if (note.isHit) {
+            if (!m_hitAnimationsEnabled || note.hitAnimElapsedMs >= HIT_NOTE_ANIM_MS) {
+                continue;
+            }
+            NoteRenderObject obj = getNoteRenderObject(note.data, note.hitTrackTimeMs, m_trackRect, m_hitLineX);
+            const qreal p = qBound(0.0, note.hitAnimElapsedMs / HIT_NOTE_ANIM_MS, 1.0);
+            const qreal easeOut = 1.0 - (1.0 - p) * (1.0 - p);
+            const qreal alpha = (1.0 - p) * (1.0 - p);
+            const qreal scale = 1.0 + 0.32 * easeOut;
+
+            const qreal w = obj.rect.width() * scale;
+            const qreal h = obj.rect.height() * scale;
+            const qreal cx = obj.rect.center().x() + (m_hitLineX - obj.rect.center().x()) * (0.5 * easeOut);
+            const qreal cy = obj.rect.center().y();
+            QRectF animRect(cx - w / 2.0, cy - h / 2.0, w, h);
+
+            painter.save();
+            painter.setOpacity(alpha);
+            if (!obj.pixmap.isNull()) {
+                painter.drawPixmap(animRect, obj.pixmap, obj.pixmap.rect());
+            } else {
+                QLinearGradient grad(animRect.topLeft(), animRect.bottomLeft());
+                grad.setColorAt(0.0, Theme::Colors::NoteCyan);
+                grad.setColorAt(1.0, Theme::Colors::NoteCyanDark);
+                painter.setBrush(grad);
+                painter.setPen(QPen(Theme::Colors::TextPrimary, 2.0));
+                painter.drawRoundedRect(animRect, 6, 6);
+            }
+
+            // Мягкая цветовая вспышка поверх пораженной ноты
+            QColor tint = note.hitColor.isValid() ? note.hitColor : Theme::Colors::AccentPurpleLight;
+            tint.setAlphaF(0.45 * (1.0 - p));
+            painter.setPen(Qt::NoPen);
+            painter.setBrush(tint);
+            painter.drawRoundedRect(animRect, 6, 6);
+            painter.restore();
+            continue;
+        }
 
         NoteRenderObject obj = getNoteRenderObject(note.data, currentPreciseMs, m_trackRect, m_hitLineX);
         if (!obj.isVisible) continue;

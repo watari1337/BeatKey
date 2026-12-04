@@ -23,6 +23,10 @@
 
 #include "beatmap.h"
 #include "editortimelinecanvas.h"
+#include "gameresult.h"
+
+class GameplayWidget;
+class QVBoxLayout;
 #include "audiowaveform.h"
 
 /**
@@ -131,6 +135,12 @@ private:
     QWidget* createEditorPage();
     QWidget* createDescriptionPage();
     QWidget* createPlaceholderPage(const QString &title, const QString &subtitle);
+    QWidget* createTestPage();
+    void startTestSession(qint64 startTimeMs);
+    void stopTestSession();
+    void setTestFullscreenActive(bool active);
+    void updateTestIdleSummary();
+    void handleTestFinished(const GameResult &result);
     void updateCoverPreview();
     void updateCachedBackground();
     void updateStatusNotesCount();
@@ -273,6 +283,25 @@ private:
     QLabel *m_statTotalNotes;
     QLabel *m_statDuration;
     QLabel *m_statNps;
+
+    // Test Tab Widgets
+    QVBoxLayout *m_rootLayout = nullptr;
+    QVBoxLayout *m_testRootLayout = nullptr;
+    QFrame *m_testControlBar = nullptr;
+    QStackedWidget *m_testStack = nullptr;
+    GameplayWidget *m_testGameplayWidget = nullptr;
+    EditorTimelineCanvas *m_testTimelineCanvas = nullptr;
+    QPushButton *m_testStartBeginningBtn = nullptr;
+    QPushButton *m_testStartCursorBtn = nullptr;
+    QPushButton *m_testStopBtn = nullptr;
+    QCheckBox *m_testNoFailCheck = nullptr;
+    QCheckBox *m_testAutoPlayCheck = nullptr;
+    QCheckBox *m_testFullscreenCheck = nullptr;
+    bool m_isTestFullscreenActive = false;
+    QLabel *m_testStatusLabel = nullptr;
+    QLabel *m_testMapInfoLabel = nullptr;
+    QLabel *m_testLastResultLabel = nullptr;
+    QLabel *m_testKeysHintLabel = nullptr;
 };
 
 #endif // BEATMAPEDITORWIDGET_H

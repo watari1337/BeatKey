@@ -620,6 +620,20 @@ void MainWindow::keyPressEvent(QKeyEvent *event)
         return;
     }
 
+    const bool isIntroSkipKey = (event->key() == Qt::Key_Space
+        || event->key() == Qt::Key_Escape
+        || event->key() == Qt::Key_Return
+        || event->key() == Qt::Key_Enter
+        || event->key() == Qt::Key_Tab
+        || event->key() == Qt::Key_Backspace);
+    if (isIntroSkipKey && !event->isAutoRepeat()
+        && m_stackedWidget->currentIndex() == Screen_MainMenu
+        && m_mainMenuWidget && m_mainMenuWidget->isIntroFlybyRunning()) {
+        m_mainMenuWidget->skipIntroAnimation();
+        event->accept();
+        return;
+    }
+
     if (event->key() == Qt::Key_Escape) {
         if (m_stackedWidget->currentIndex() == Screen_Gameplay) {
             // GameplayWidget обрабатывает Escape самостоятельно для вызова паузы
