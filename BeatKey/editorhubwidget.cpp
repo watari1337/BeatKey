@@ -333,7 +333,11 @@ void EditorHubWidget::refreshMapListInternal(bool preloadOnly, bool deferPreview
     QString targetDir = SongSelectWidget::songsDirectory();
 
     QStringList errors;
-    QVector<Beatmap> newMaps = BeatmapManager::instance().loadAllFromDirectory(targetDir, &errors);
+    QVector<DuplicateBeatmapGroup> duplicates;
+    QVector<Beatmap> newMaps = BeatmapManager::instance().loadAllFromDirectory(targetDir, &errors, &duplicates);
+    if (!preloadOnly && !duplicates.isEmpty()) {
+        BeatmapManager::instance().promptAndResolveDuplicates(this, duplicates);
+    }
 
     bool mapsChanged = (newMaps.size() != m_loadedBeatmaps.size());
     if (!mapsChanged) {

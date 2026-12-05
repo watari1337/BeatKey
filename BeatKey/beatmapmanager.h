@@ -6,14 +6,24 @@
 #include <QVector>
 #include <QStringList>
 #include <QMap>
+#include <QSet>
 #include <QDateTime>
 
 #include "beatmap.h"
+
+class QWidget;
 
 struct CachedBeatmap {
     Beatmap map;
     QDateTime lastModified;
     qint64 fileSize = 0;
+};
+
+struct DuplicateBeatmapGroup {
+    QString mapId;
+    QString mapTitle;
+    QString keptFilePath;
+    QStringList duplicateFilePaths;
 };
 
 /**
@@ -38,7 +48,14 @@ public:
      * @param errors Optional list to accumulate human-readable error messages for corrupt files.
      * @return List of parsed and validated Beatmap objects.
      */
-    QVector<Beatmap> loadAllFromDirectory(const QString &dirPath, QStringList *errors = nullptr);
+    QVector<Beatmap> loadAllFromDirectory(const QString &dirPath,
+                                          QStringList *errors = nullptr,
+                                          QVector<DuplicateBeatmapGroup> *duplicates = nullptr);
+
+    QVector<DuplicateBeatmapGroup> filterUnpromptedDuplicates(const QVector<DuplicateBeatmapGroup> &groups) const;
+    void markDuplicatesIgnored(const QVector<DuplicateBeatmapGroup> &groups);
+    int removeDuplicateFiles(const QVector<DuplicateBeatmapGroup> &groups, QStringList *errors = nullptr);
+    void promptAndResolveDuplicates(QWidget *parent, const QVector<DuplicateBeatmapGroup> &duplicates);
 
     /**
      * @brief Loads and validates a single .bkey package.
@@ -100,6 +117,7 @@ private:
 
     QString m_cacheDir;
     QMap<QString, CachedBeatmap> m_cachedBeatmaps;
+    QSet<QString> m_ignoredDuplicatePaths;
 };
 
 #endif // BEATMAPMANAGER_H

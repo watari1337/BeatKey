@@ -66,9 +66,14 @@ QString BeatmapManager::calculateMapHash(const QByteArray &mapJsonBytes, const Q
 // Batch Directory Loading
 // ============================================================================
 
-QVector<Beatmap> BeatmapManager::loadAllFromDirectory(const QString &dirPath, QStringList *errors)
+QVector<Beatmap> BeatmapManager::loadAllFromDirectory(const QString &dirPath,
+                                                      QStringList *errors,
+                                                      QVector<DuplicateBeatmapGroup> *duplicates)
 {
     QVector<Beatmap> result;
+    if (duplicates) {
+        duplicates->clear();
+    }
 
     QDir dir(dirPath);
     if (!dir.exists()) {
@@ -83,7 +88,8 @@ QVector<Beatmap> BeatmapManager::loadAllFromDirectory(const QString &dirPath, QS
     filters << QStringLiteral("*.bkey");
     QFileInfoList fileList = dir.entryInfoList(filters, QDir::Files, QDir::Name);
 
-    result.reserve(fileList.size());
+    QVector<Beatmap> loadedAll;
+    loadedAll.reserve(fileList.size());
     QSet<QString> currentDiskPaths;
 
     for (const QFileInfo &fileInfo : fileList) {
@@ -97,7 +103,7 @@ QVector<Beatmap> BeatmapManager::loadAllFromDirectory(const QString &dirPath, QS
             it.value().fileSize == fileInfo.size() &&
             it.value().map.isValid)
         {
-            result.append(it.value().map);
+            loadedAll.append(it.value().map);
             continue;
         }
 
@@ -110,7 +116,7 @@ QVector<Beatmap> BeatmapManager::loadAllFromDirectory(const QString &dirPath, QS
             cb.lastModified = fileInfo.lastModified();
             cb.fileSize = fileInfo.size();
             m_cachedBeatmaps.insert(absPath, cb);
-            result.append(map);
+            loadedAll.append(map);
         } else {
             QString fullErrMsg = QStringLiteral("[%1] %2").arg(fileInfo.fileName(), loadError);
             qWarning() << "[BeatmapManager] Ошибка загрузки карты:" << fullErrMsg;
@@ -127,12 +133,148 @@ QVector<Beatmap> BeatmapManager::loadAllFromDirectory(const QString &dirPath, QS
         }
     }
 
+    // Проверка уникальности ID карт: оставляем в списке только первую встреченную копию,
+    // а все дубликаты с тем же id запоминаем для уведомления пользователя
+    result.reserve(loadedAll.size());
+    QHash<QString, int> idToResultIdx;
+    QHash<QString, int> idToDupGroupIdx;
+
+    for (const Beatmap &map : loadedAll) {
+        if (!map.id.isEmpty() && idToResultIdx.contains(map.id)) {
+            if (duplicates) {
+                int groupIdx = idToDupGroupIdx.value(map.id, -1);
+                if (groupIdx < 0) {
+                    const Beatmap &keptMap = result[idToResultIdx.value(map.id)];
+                    DuplicateBeatmapGroup group;
+                    group.mapId = map.id;
+                    QString title = keptMap.meta.title.isEmpty() ? QStringLiteral("Без названия") : keptMap.meta.title;
+                    QString diff = keptMap.meta.difficultyName;
+                    group.mapTitle = diff.isEmpty() ? title : QStringLiteral("%1 [%2]").arg(title, diff);
+                    group.keptFilePath = keptMap.bkeyFilePath;
+                    group.duplicateFilePaths.append(map.bkeyFilePath);
+                    idToDupGroupIdx.insert(map.id, duplicates->size());
+                    duplicates->append(group);
+                } else {
+                    (*duplicates)[groupIdx].duplicateFilePaths.append(map.bkeyFilePath);
+                }
+            }
+            continue;
+        }
+
+        if (!map.id.isEmpty()) {
+            idToResultIdx.insert(map.id, result.size());
+        }
+        result.append(map);
+    }
+
     static int s_lastLoadedCount = -1;
     if (s_lastLoadedCount != result.size()) {
         s_lastLoadedCount = result.size();
         qDebug() << "[BeatmapManager] Актуализировано" << result.size() << "карт из" << dirPath;
     }
     return result;
+}
+
+QVector<DuplicateBeatmapGroup> BeatmapManager::filterUnpromptedDuplicates(const QVector<DuplicateBeatmapGroup> &groups) const
+{
+    QVector<DuplicateBeatmapGroup> filtered;
+    for (const auto &group : groups) {
+        DuplicateBeatmapGroup copy = group;
+        copy.duplicateFilePaths.clear();
+        for (const QString &path : group.duplicateFilePaths) {
+            if (!m_ignoredDuplicatePaths.contains(path)) {
+                copy.duplicateFilePaths.append(path);
+            }
+        }
+        if (!copy.duplicateFilePaths.isEmpty()) {
+            filtered.append(copy);
+        }
+    }
+    return filtered;
+}
+
+void BeatmapManager::markDuplicatesIgnored(const QVector<DuplicateBeatmapGroup> &groups)
+{
+    for (const auto &group : groups) {
+        for (const QString &path : group.duplicateFilePaths) {
+            m_ignoredDuplicatePaths.insert(path);
+        }
+    }
+}
+
+int BeatmapManager::removeDuplicateFiles(const QVector<DuplicateBeatmapGroup> &groups, QStringList *errors)
+{
+    int removedCount = 0;
+    for (const auto &group : groups) {
+        for (const QString &path : group.duplicateFilePaths) {
+            if (QFile::exists(path)) {
+                if (QFile::remove(path)) {
+                    ++removedCount;
+                } else {
+                    QString err = QStringLiteral("Не удалось удалить дубликат '%1'.").arg(path);
+                    qWarning() << "[BeatmapManager]" << err;
+                    if (errors) errors->append(err);
+                    continue;
+                }
+            }
+            m_cachedBeatmaps.remove(path);
+            m_ignoredDuplicatePaths.remove(path);
+        }
+    }
+    return removedCount;
+}
+
+void BeatmapManager::promptAndResolveDuplicates(QWidget *parent, const QVector<DuplicateBeatmapGroup> &duplicates)
+{
+    QVector<DuplicateBeatmapGroup> unprompted = filterUnpromptedDuplicates(duplicates);
+    if (unprompted.isEmpty()) {
+        return;
+    }
+
+    int totalFiles = 0;
+    QStringList previewLines;
+    for (const auto &group : unprompted) {
+        totalFiles += group.duplicateFilePaths.size();
+        for (const QString &dupPath : group.duplicateFilePaths) {
+            if (previewLines.size() < 5) {
+                previewLines.append(QStringLiteral("%1 (%2)").arg(QFileInfo(dupPath).fileName(), group.mapTitle));
+            }
+        }
+    }
+
+    QString details = previewLines.join(QStringLiteral("\n"));
+    if (totalFiles > previewLines.size()) {
+        details += QStringLiteral("\n... и еще %1").arg(totalFiles - previewLines.size());
+    }
+
+    QString message = QStringLiteral(
+        "В папке songs найдены дубликаты карт с одинаковым ID (%1 шт.):\n\n%2\n\n"
+        "В списке карт отображается только одна копия каждой карты.\n"
+        "Удалить лишние дубликаты с диска, оставив по одной версии?"
+    ).arg(totalFiles).arg(details);
+
+    bool shouldDelete = CoverManager::showConfirmDialog(
+        parent,
+        QStringLiteral("Найдены дубликаты карт"),
+        message,
+        QStringLiteral("Удалить"),
+        QStringLiteral("Не удалять"),
+        true
+    );
+
+    if (shouldDelete) {
+        QStringList removeErrors;
+        removeDuplicateFiles(unprompted, &removeErrors);
+        if (!removeErrors.isEmpty()) {
+            CoverManager::showMediaErrorDialog(
+                parent,
+                QStringLiteral("Ошибка удаления"),
+                removeErrors.join(QStringLiteral("\n"))
+            );
+        }
+    } else {
+        markDuplicatesIgnored(unprompted);
+    }
 }
 
 int BeatmapManager::importAllFromDirectory(const QString &sourceDirPath,

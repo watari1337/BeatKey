@@ -97,6 +97,17 @@ public:
                                const QString &title,
                                const QString &message);
 
+    /**
+     * @brief Отображает модальное окно подтверждения с двумя кнопками выбора в стиле игры.
+     * @return true, если пользователь нажал кнопку подтверждения, иначе false.
+     */
+    static bool showConfirmDialog(QWidget *parent,
+                                  const QString &title,
+                                  const QString &message,
+                                  const QString &confirmText,
+                                  const QString &cancelText,
+                                  bool isDanger = false);
+
 private:
     CoverManager() = default;
 };

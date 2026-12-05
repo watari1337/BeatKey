@@ -401,10 +401,12 @@ bool CoverManager::validateAudioData(const QByteArray &data, const QString &exte
     return false;
 }
 
-static void showStyledAlertDialog(QWidget *parent,
-                                  const QString &title,
-                                  const QString &message,
-                                  bool isError)
+static bool showStyledDialog(QWidget *parent,
+                             const QString &title,
+                             const QString &message,
+                             const QString &confirmText,
+                             const QString &cancelText,
+                             bool isErrorStyle)
 {
     AudioManager::instance().playClickSound();
 
@@ -440,7 +442,7 @@ static void showStyledAlertDialog(QWidget *parent,
 
     auto *titleLabel = new QLabel(title, container);
     titleLabel->setAlignment(Qt::AlignCenter);
-    titleLabel->setStyleSheet(isError ? Theme::dialogErrorTitleStyle() : Theme::dialogTitleStyle());
+    titleLabel->setStyleSheet(isErrorStyle ? Theme::dialogErrorTitleStyle() : Theme::dialogTitleStyle());
     headerLayout->addWidget(titleLabel, 1);
 
     auto *closeBtn = new QPushButton(QStringLiteral("✕"), container);
@@ -461,38 +463,65 @@ static void showStyledAlertDialog(QWidget *parent,
     msgLabel->setStyleSheet(Theme::dialogMessageStyle());
     innerLayout->addWidget(msgLabel);
 
-    // Centered OK button
+    // Buttons
     auto *buttonLayout = new QHBoxLayout();
     buttonLayout->setAlignment(Qt::AlignCenter);
+    buttonLayout->setSpacing(14);
 
-    auto *okBtn = new QPushButton(QStringLiteral("ОК"), container);
-    okBtn->setCursor(Qt::PointingHandCursor);
-    okBtn->setStyleSheet(Theme::primaryButtonStyle());
-    okBtn->setFixedHeight(40);
-    okBtn->setMinimumWidth(130);
-    QObject::connect(okBtn, &QPushButton::clicked, &dialog, [&dialog]() {
+    auto *confirmBtn = new QPushButton(confirmText, container);
+    confirmBtn->setCursor(Qt::PointingHandCursor);
+    confirmBtn->setStyleSheet((isErrorStyle && !cancelText.isEmpty())
+                                  ? Theme::dangerButtonStyle()
+                                  : Theme::primaryButtonStyle());
+    confirmBtn->setFixedHeight(40);
+    confirmBtn->setMinimumWidth(130);
+    QObject::connect(confirmBtn, &QPushButton::clicked, &dialog, [&dialog]() {
         AudioManager::instance().playClickSound();
         dialog.accept();
     });
-    buttonLayout->addWidget(okBtn);
+    buttonLayout->addWidget(confirmBtn);
+
+    if (!cancelText.isEmpty()) {
+        auto *cancelBtn = new QPushButton(cancelText, container);
+        cancelBtn->setCursor(Qt::PointingHandCursor);
+        cancelBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        cancelBtn->setFixedHeight(40);
+        cancelBtn->setMinimumWidth(130);
+        QObject::connect(cancelBtn, &QPushButton::clicked, &dialog, [&dialog]() {
+            AudioManager::instance().playClickSound();
+            dialog.reject();
+        });
+        buttonLayout->addWidget(cancelBtn);
+    }
+
     innerLayout->addLayout(buttonLayout);
 
     outerLayout->addWidget(container);
-    dialog.exec();
+    return dialog.exec() == QDialog::Accepted;
 }
 
 void CoverManager::showMediaErrorDialog(QWidget *parent,
                                         const QString &title,
                                         const QString &message)
 {
-    showStyledAlertDialog(parent, title, message, true);
+    showStyledDialog(parent, title, message, QStringLiteral("ОК"), QString(), true);
 }
 
 void CoverManager::showInfoDialog(QWidget *parent,
                                   const QString &title,
                                   const QString &message)
 {
-    showStyledAlertDialog(parent, title, message, false);
+    showStyledDialog(parent, title, message, QStringLiteral("ОК"), QString(), false);
+}
+
+bool CoverManager::showConfirmDialog(QWidget *parent,
+                                     const QString &title,
+                                     const QString &message,
+                                     const QString &confirmText,
+                                     const QString &cancelText,
+                                     bool isDanger)
+{
+    return showStyledDialog(parent, title, message, confirmText, cancelText, isDanger);
 }
 
 QPixmap CoverManager::createRoundedThumbnail(const QPixmap &src, int size, int radius)
