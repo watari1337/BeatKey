@@ -53,7 +53,6 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
     , m_tabGroup(nullptr)
     , m_tabEditorBtn(nullptr)
     , m_tabDescriptionBtn(nullptr)
-    , m_tabTimingBtn(nullptr)
     , m_tabTestBtn(nullptr)
     , m_editorStack(nullptr)
     , m_descCoverPreview(nullptr)
@@ -391,7 +390,7 @@ bool BeatmapEditorWidget::eventFilter(QObject *watched, QEvent *event)
             if (isTyping) break;
         }
 
-        if (m_editorStack && m_editorStack->currentIndex() == 3) {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) {
             return QWidget::eventFilter(watched, event);
         }
 
@@ -428,7 +427,7 @@ void BeatmapEditorWidget::setupShortcuts()
     auto *scUndo = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Z), this);
     scUndo->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scUndo, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         handleUndo();
     });
 
@@ -436,14 +435,14 @@ void BeatmapEditorWidget::setupShortcuts()
     auto *scRedo1 = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Y), this);
     scRedo1->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scRedo1, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         handleRedo();
     });
 
     auto *scRedo2 = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), this);
     scRedo2->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scRedo2, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         handleRedo();
     });
 
@@ -451,14 +450,14 @@ void BeatmapEditorWidget::setupShortcuts()
     auto *scDel = new QShortcut(QKeySequence(Qt::Key_Delete), this);
     scDel->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scDel, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         handleDeleteSelection();
     });
 
     auto *scBksp = new QShortcut(QKeySequence(Qt::Key_Backspace), this);
     scBksp->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scBksp, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         handleDeleteSelection();
     });
 
@@ -466,14 +465,14 @@ void BeatmapEditorWidget::setupShortcuts()
     auto *scLeft = new QShortcut(QKeySequence(Qt::Key_Left), this);
     scLeft->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scLeft, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         handleStepBackward();
     });
 
     auto *scRight = new QShortcut(QKeySequence(Qt::Key_Right), this);
     scRight->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scRight, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         handleStepForward();
     });
 
@@ -481,7 +480,7 @@ void BeatmapEditorWidget::setupShortcuts()
     auto *scHelp = new QShortcut(QKeySequence(Qt::Key_F1), this);
     scHelp->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scHelp, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         handleShowHelp();
     });
 
@@ -489,7 +488,7 @@ void BeatmapEditorWidget::setupShortcuts()
     auto *scAll = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_A), this);
     scAll->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scAll, &QShortcut::activated, this, [this]() {
-        if (m_editorStack && m_editorStack->currentIndex() == 3) return;
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         m_timelineCanvas->selectAll();
     });
 }
@@ -529,7 +528,7 @@ void BeatmapEditorWidget::setupUi()
     sepNav->setStyleSheet(QStringLiteral("background: #5a388f; max-width: 1px; margin: 4px 2px;"));
     headerLayout->addWidget(sepNav);
 
-    // 2. Section Navigation Tabs: [Редактор] [Описание] [Тайминг] [Тест]
+    // 2. Section Navigation Tabs: [Редактор] [Описание] [Тест]
     m_tabGroup = new QButtonGroup(this);
     m_tabGroup->setExclusive(true);
 
@@ -558,22 +557,13 @@ void BeatmapEditorWidget::setupUi()
     m_tabGroup->addButton(m_tabDescriptionBtn, 1);
     tabsLayout->addWidget(m_tabDescriptionBtn);
 
-    m_tabTimingBtn = new QPushButton(QStringLiteral("Тайминг"), tabsContainer);
-    m_tabTimingBtn->setFocusPolicy(Qt::NoFocus);
-    m_tabTimingBtn->setCheckable(true);
-    m_tabTimingBtn->setCursor(Qt::PointingHandCursor);
-    m_tabTimingBtn->setStyleSheet(Theme::tabButtonStyle());
-    m_tabTimingBtn->setFixedHeight(32);
-    m_tabGroup->addButton(m_tabTimingBtn, 2);
-    tabsLayout->addWidget(m_tabTimingBtn);
-
     m_tabTestBtn = new QPushButton(QStringLiteral("Тест"), tabsContainer);
     m_tabTestBtn->setFocusPolicy(Qt::NoFocus);
     m_tabTestBtn->setCheckable(true);
     m_tabTestBtn->setCursor(Qt::PointingHandCursor);
     m_tabTestBtn->setStyleSheet(Theme::tabButtonStyle());
     m_tabTestBtn->setFixedHeight(32);
-    m_tabGroup->addButton(m_tabTestBtn, 3);
+    m_tabGroup->addButton(m_tabTestBtn, 2);
     tabsLayout->addWidget(m_tabTestBtn);
 
     connect(m_tabGroup, &QButtonGroup::idClicked, this, &BeatmapEditorWidget::handleTabChanged);
@@ -759,15 +749,11 @@ void BeatmapEditorWidget::setupUi()
     rootLayout->addWidget(m_editorToolbar);
 
     // ========================================================================
-    // Stack of Sections: Editor, Description, Timing, Test
+    // Stack of Sections: Editor, Description, Test
     // ========================================================================
     m_editorStack = new QStackedWidget(this);
     m_editorStack->addWidget(createEditorPage());
     m_editorStack->addWidget(createDescriptionPage());
-    m_editorStack->addWidget(createPlaceholderPage(
-        QStringLiteral("Раздел «Тайминг»"),
-        QStringLiteral("Раздел «Тайминг» будет доступен в будущем")
-    ));
     m_editorStack->addWidget(createTestPage());
 
     rootLayout->addWidget(m_editorStack, 1);
@@ -1902,7 +1888,7 @@ void BeatmapEditorWidget::updateCoverPreview()
 void BeatmapEditorWidget::handleTabChanged(int index)
 {
     AudioManager::instance().playClickSound();
-    if (index != 3) {
+    if (index != 2) {
         stopTestSession();
     } else {
         if (isPlaybackActive()) {
@@ -3194,7 +3180,7 @@ void BeatmapEditorWidget::handleExportBkey()
 
 void BeatmapEditorWidget::keyPressEvent(QKeyEvent *event)
 {
-    if (m_editorStack && m_editorStack->currentIndex() == 3) {
+    if (m_editorStack && m_editorStack->currentIndex() == 2) {
         if (event->key() == Qt::Key_F11 && !event->isAutoRepeat()
             && m_testStack && m_testStack->currentIndex() == 1) {
             const bool nextFs = !m_isTestFullscreenActive;

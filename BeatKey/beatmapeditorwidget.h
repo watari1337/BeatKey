@@ -200,7 +200,6 @@ private:
     QButtonGroup *m_tabGroup;
     QPushButton *m_tabEditorBtn;
     QPushButton *m_tabDescriptionBtn;
-    QPushButton *m_tabTimingBtn;
     QPushButton *m_tabTestBtn;
     QStackedWidget *m_editorStack;
 

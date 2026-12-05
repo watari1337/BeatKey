@@ -512,7 +512,8 @@ bool BeatmapManager::exportToFile(const QString &outBkeyPath,
         beatmap.coverImage.save(&buffer, fmt);
     }
 
-    // Формируем map.json и рассчитываем контрольный хеш
+    // Формируем map.json без старого id перед расчетом хеша, чтобы прошлый хеш не влиял на новый
+    beatmap.id.clear();
     QByteArray tempJson = beatmap.toJson(true);
     beatmap.id = calculateMapHash(tempJson, audioBytes);
     QByteArray finalJson = beatmap.toJson(true);
