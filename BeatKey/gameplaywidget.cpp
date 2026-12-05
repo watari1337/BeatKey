@@ -1470,6 +1470,7 @@ void GameplayWidget::keyPressEvent(QKeyEvent *event)
     }
 
     if (m_autoPlayMode) {
+        QWidget::keyPressEvent(event);
         return;
     }
 
