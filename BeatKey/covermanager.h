@@ -87,6 +87,16 @@ public:
                                      const QString &title,
                                      const QString &message);
 
+    /**
+     * @brief Отображает информационное модальное окно с кнопкой «ОК» в стиле игры.
+     * @param parent Родительский виджет.
+     * @param title Заголовок окна.
+     * @param message Текст сообщения.
+     */
+    static void showInfoDialog(QWidget *parent,
+                               const QString &title,
+                               const QString &message);
+
 private:
     CoverManager() = default;
 };

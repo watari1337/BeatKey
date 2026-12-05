@@ -1386,7 +1386,7 @@ void MainMenuWidget::setupUi()
 void MainMenuWidget::refreshProfileInfo()
 {
     if (m_playerLabel) {
-        QString nick = SettingsManager::instance().nickname();
+        QString nick = SettingsManager::sanitizeNickname(SettingsManager::instance().nickname()).toHtmlEscaped();
         m_playerLabel->setText(QStringLiteral("Игрок: <b style='color:#a259ff;'>%1</b>").arg(nick));
     }
 }

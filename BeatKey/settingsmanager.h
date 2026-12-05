@@ -32,6 +32,12 @@ public:
     static constexpr Qt::Key DEFAULT_PRIMARY_KEY = Qt::Key_D;
     static constexpr Qt::Key DEFAULT_SECONDARY_KEY = Qt::Key_K;
     static inline const QString DEFAULT_NICKNAME = QStringLiteral("Player");
+    static constexpr int MIN_NICKNAME_LENGTH = 3;
+    static constexpr int MAX_NICKNAME_LENGTH = 20;
+    static constexpr int MIN_WINDOW_WIDTH = 960;
+    static constexpr int MAX_WINDOW_WIDTH = 7680;
+    static constexpr int MIN_WINDOW_HEIGHT = 540;
+    static constexpr int MAX_WINDOW_HEIGHT = 4320;
     static constexpr bool DEFAULT_FULLSCREEN = false;
     static constexpr int DEFAULT_BG_DIM_PERCENT = 50;
     static constexpr int DEFAULT_BG_BLUR_RADIUS = 0;
@@ -47,6 +53,7 @@ public:
     // Player Profile
     QString nickname() const;
     void setNickname(const QString &nick);
+    static QString sanitizeNickname(const QString &nick);
 
     QString userSecretKey() const;
     bool setUserSecretKey(const QString &key);

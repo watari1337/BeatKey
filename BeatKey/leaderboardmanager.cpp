@@ -231,9 +231,17 @@ void LeaderboardManager::submitScore(const QString &mapHash, const ScoreRecord &
 
     ScoreRecord finalRecord = newRecord;
     finalRecord.userId = SettingsManager::instance().userId();
-    if (finalRecord.nickname.isEmpty()) {
-        finalRecord.nickname = SettingsManager::instance().nickname();
-    }
+    QString rawNick = finalRecord.nickname.isEmpty()
+                          ? SettingsManager::instance().nickname()
+                          : finalRecord.nickname;
+    finalRecord.nickname = SettingsManager::sanitizeNickname(rawNick);
+    finalRecord.score = qMax(0, finalRecord.score);
+    finalRecord.accuracy = qBound(0.0, finalRecord.accuracy, 100.0);
+    finalRecord.maxCombo = qMax(0, finalRecord.maxCombo);
+    finalRecord.count300 = qMax(0, finalRecord.count300);
+    finalRecord.count200 = qMax(0, finalRecord.count200);
+    finalRecord.count100 = qMax(0, finalRecord.count100);
+    finalRecord.countMiss = qMax(0, finalRecord.countMiss);
 
     // Всегда фиксируем результат в локальном кэше
     saveLocalScore(mapHash, finalRecord);

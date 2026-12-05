@@ -40,6 +40,31 @@ QString SettingsManager::configFilePath() const
     return m_configPath;
 }
 
+static int readBoundedInt(QSettings &settings, const QString &key,
+                          int defaultVal, int minVal, int maxVal, bool &wasFixed)
+{
+    if (!settings.contains(key)) {
+        wasFixed = true;
+        return defaultVal;
+    }
+    bool ok = false;
+    int val = settings.value(key).toInt(&ok);
+    if (!ok) {
+        wasFixed = true;
+        return defaultVal;
+    }
+    int clamped = std::clamp(val, minVal, maxVal);
+    if (clamped != val) {
+        wasFixed = true;
+    }
+    return clamped;
+}
+
+static bool isValidGameplayKey(Qt::Key key)
+{
+    return key != Qt::Key_unknown && key != static_cast<Qt::Key>(0) && key != Qt::Key_Escape;
+}
+
 void SettingsManager::loadSettings()
 {
     if (!QFile::exists(m_configPath)) {
@@ -52,47 +77,64 @@ void SettingsManager::loadSettings()
     }
 
     QSettings settings(m_configPath, QSettings::IniFormat);
+    bool needsSave = false;
 
     // Player
-    m_nickname = settings.value(QStringLiteral("Player/Nickname"), DEFAULT_NICKNAME).toString().trimmed();
-    if (m_nickname.isEmpty() || m_nickname.length() < 3) {
-        m_nickname = DEFAULT_NICKNAME;
+    QString rawNick = settings.value(QStringLiteral("Player/Nickname"), DEFAULT_NICKNAME).toString();
+    m_nickname = sanitizeNickname(rawNick);
+    if (!settings.contains(QStringLiteral("Player/Nickname")) || m_nickname != rawNick.trimmed()) {
+        needsSave = true;
     }
 
     m_userSecretKey = settings.value(QStringLiteral("Player/SecretKey")).toString().trimmed();
     if (m_userSecretKey.isEmpty() || !isValidUuid(m_userSecretKey)) {
         m_userSecretKey = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
-        settings.setValue(QStringLiteral("Player/SecretKey"), m_userSecretKey);
-        settings.sync();
+        needsSave = true;
     }
 
     // Audio
-    m_masterVolume = std::clamp(settings.value(QStringLiteral("Audio/MasterVolume"), DEFAULT_MASTER_VOLUME).toInt(), 0, 100);
-    m_musicVolume = std::clamp(settings.value(QStringLiteral("Audio/MusicVolume"), DEFAULT_MUSIC_VOLUME).toInt(), 0, 100);
-    m_sfxVolume = std::clamp(settings.value(QStringLiteral("Audio/SfxVolume"), DEFAULT_SFX_VOLUME).toInt(), 0, 100);
-    m_audioOffsetMs = std::clamp(settings.value(QStringLiteral("Audio/AudioOffsetMs"), DEFAULT_AUDIO_OFFSET_MS).toInt(),
-                                 MIN_AUDIO_OFFSET_MS, MAX_AUDIO_OFFSET_MS);
+    m_masterVolume = readBoundedInt(settings, QStringLiteral("Audio/MasterVolume"), DEFAULT_MASTER_VOLUME, 0, 100, needsSave);
+    m_musicVolume = readBoundedInt(settings, QStringLiteral("Audio/MusicVolume"), DEFAULT_MUSIC_VOLUME, 0, 100, needsSave);
+    m_sfxVolume = readBoundedInt(settings, QStringLiteral("Audio/SfxVolume"), DEFAULT_SFX_VOLUME, 0, 100, needsSave);
+    m_audioOffsetMs = readBoundedInt(settings, QStringLiteral("Audio/AudioOffsetMs"), DEFAULT_AUDIO_OFFSET_MS,
+                                     MIN_AUDIO_OFFSET_MS, MAX_AUDIO_OFFSET_MS, needsSave);
 
     // Controls
     QString primStr = settings.value(QStringLiteral("Controls/PrimaryKey"), QStringLiteral("D")).toString();
     QString secStr = settings.value(QStringLiteral("Controls/SecondaryKey"), QStringLiteral("K")).toString();
     m_primaryKey = stringToKey(primStr);
     m_secondaryKey = stringToKey(secStr);
+    if (!isValidGameplayKey(m_primaryKey)) {
+        m_primaryKey = DEFAULT_PRIMARY_KEY;
+        needsSave = true;
+    }
+    if (!isValidGameplayKey(m_secondaryKey)) {
+        m_secondaryKey = DEFAULT_SECONDARY_KEY;
+        needsSave = true;
+    }
+    if (m_primaryKey == m_secondaryKey) {
+        m_secondaryKey = (m_primaryKey == DEFAULT_SECONDARY_KEY) ? DEFAULT_PRIMARY_KEY : DEFAULT_SECONDARY_KEY;
+        needsSave = true;
+    }
 
     // Video
     m_fullscreen = settings.value(QStringLiteral("Video/Fullscreen"), DEFAULT_FULLSCREEN).toBool();
-    m_windowWidth = settings.value(QStringLiteral("Video/WindowWidth"), 1280).toInt();
-    m_windowHeight = settings.value(QStringLiteral("Video/WindowHeight"), 720).toInt();
+    m_windowWidth = readBoundedInt(settings, QStringLiteral("Video/WindowWidth"), 1280, MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH, needsSave);
+    m_windowHeight = readBoundedInt(settings, QStringLiteral("Video/WindowHeight"), 720, MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT, needsSave);
 
     // Graphics Background Display
-    m_bgDimPercent = std::clamp(settings.value(QStringLiteral("Graphics/BgDim"), DEFAULT_BG_DIM_PERCENT).toInt(), 0, 100);
-    m_bgBlurRadius = std::clamp(settings.value(QStringLiteral("Graphics/BgBlur"), DEFAULT_BG_BLUR_RADIUS).toInt(), 0, 20);
-    m_bgDesatPercent = std::clamp(settings.value(QStringLiteral("Graphics/BgDesat"), DEFAULT_BG_DESAT_PERCENT).toInt(), 0, 100);
-    m_bgVignettePercent = std::clamp(settings.value(QStringLiteral("Graphics/BgVignette"), DEFAULT_BG_VIGNETTE_PERCENT).toInt(), 0, 100);
+    m_bgDimPercent = readBoundedInt(settings, QStringLiteral("Graphics/BgDim"), DEFAULT_BG_DIM_PERCENT, 0, 100, needsSave);
+    m_bgBlurRadius = readBoundedInt(settings, QStringLiteral("Graphics/BgBlur"), DEFAULT_BG_BLUR_RADIUS, 0, 20, needsSave);
+    m_bgDesatPercent = readBoundedInt(settings, QStringLiteral("Graphics/BgDesat"), DEFAULT_BG_DESAT_PERCENT, 0, 100, needsSave);
+    m_bgVignettePercent = readBoundedInt(settings, QStringLiteral("Graphics/BgVignette"), DEFAULT_BG_VIGNETTE_PERCENT, 0, 100, needsSave);
 
     // Editor Settings
     m_editorHitsoundsEnabled = settings.value(QStringLiteral("Editor/HitsoundsEnabled"), true).toBool();
     m_hitAnimationsEnabled = settings.value(QStringLiteral("Graphics/HitAnimationsEnabled"), DEFAULT_HIT_ANIMATIONS_ENABLED).toBool();
+
+    if (needsSave) {
+        saveSettings();
+    }
 
     qDebug() << "[SettingsManager] Loaded config from" << m_configPath
              << "| Nickname:" << m_nickname
@@ -169,12 +211,35 @@ void SettingsManager::resetToDefaults()
     emit settingsReset();
 }
 
+QString SettingsManager::sanitizeNickname(const QString &nick)
+{
+    QString clean;
+    clean.reserve(nick.size());
+    for (const QChar &ch : nick) {
+        if (!ch.isPrint() || ch.category() == QChar::Other_Control || ch.category() == QChar::Other_Format) {
+            continue;
+        }
+        clean.append(ch);
+    }
+    clean = clean.trimmed();
+    if (clean.length() > MAX_NICKNAME_LENGTH) {
+        clean = clean.left(MAX_NICKNAME_LENGTH).trimmed();
+    }
+    if (clean.length() < MIN_NICKNAME_LENGTH) {
+        return DEFAULT_NICKNAME;
+    }
+    return clean;
+}
+
 // Getters & Setters
 QString SettingsManager::nickname() const { return m_nickname; }
 void SettingsManager::setNickname(const QString &nick)
 {
-    QString clean = nick.trimmed();
-    if (clean.length() >= 3 && clean.length() <= 20 && m_nickname != clean) {
+    if (nick.trimmed().length() < MIN_NICKNAME_LENGTH) {
+        return;
+    }
+    QString clean = sanitizeNickname(nick);
+    if (m_nickname != clean) {
         m_nickname = clean;
         emit nicknameChanged(m_nickname);
     }
@@ -334,8 +399,8 @@ int SettingsManager::windowWidth() const { return m_windowWidth; }
 int SettingsManager::windowHeight() const { return m_windowHeight; }
 void SettingsManager::setWindowResolution(int width, int height)
 {
-    m_windowWidth = width;
-    m_windowHeight = height;
+    m_windowWidth = std::clamp(width, MIN_WINDOW_WIDTH, MAX_WINDOW_WIDTH);
+    m_windowHeight = std::clamp(height, MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT);
 }
 
 QString SettingsManager::keyToString(Qt::Key key)

@@ -401,9 +401,10 @@ bool CoverManager::validateAudioData(const QByteArray &data, const QString &exte
     return false;
 }
 
-void CoverManager::showMediaErrorDialog(QWidget *parent,
-                                        const QString &title,
-                                        const QString &message)
+static void showStyledAlertDialog(QWidget *parent,
+                                  const QString &title,
+                                  const QString &message,
+                                  bool isError)
 {
     AudioManager::instance().playClickSound();
 
@@ -439,7 +440,7 @@ void CoverManager::showMediaErrorDialog(QWidget *parent,
 
     auto *titleLabel = new QLabel(title, container);
     titleLabel->setAlignment(Qt::AlignCenter);
-    titleLabel->setStyleSheet(Theme::dialogErrorTitleStyle());
+    titleLabel->setStyleSheet(isError ? Theme::dialogErrorTitleStyle() : Theme::dialogTitleStyle());
     headerLayout->addWidget(titleLabel, 1);
 
     auto *closeBtn = new QPushButton(QStringLiteral("✕"), container);
@@ -453,7 +454,7 @@ void CoverManager::showMediaErrorDialog(QWidget *parent,
     headerLayout->addWidget(closeBtn);
     innerLayout->addLayout(headerLayout);
 
-    // Error message
+    // Message
     auto *msgLabel = new QLabel(message, container);
     msgLabel->setAlignment(Qt::AlignCenter);
     msgLabel->setWordWrap(true);
@@ -478,6 +479,20 @@ void CoverManager::showMediaErrorDialog(QWidget *parent,
 
     outerLayout->addWidget(container);
     dialog.exec();
+}
+
+void CoverManager::showMediaErrorDialog(QWidget *parent,
+                                        const QString &title,
+                                        const QString &message)
+{
+    showStyledAlertDialog(parent, title, message, true);
+}
+
+void CoverManager::showInfoDialog(QWidget *parent,
+                                  const QString &title,
+                                  const QString &message)
+{
+    showStyledAlertDialog(parent, title, message, false);
 }
 
 QPixmap CoverManager::createRoundedThumbnail(const QPixmap &src, int size, int radius)

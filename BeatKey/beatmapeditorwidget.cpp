@@ -3136,7 +3136,7 @@ void BeatmapEditorWidget::handleExportBkey()
 
     QString validationError;
     if (!validateMapData(&validationError)) {
-        QMessageBox::warning(this, QStringLiteral("Ошибка перед экспортом"), validationError);
+        CoverManager::showMediaErrorDialog(this, QStringLiteral("Ошибка перед экспортом"), validationError);
         return;
     }
 
@@ -3166,10 +3166,10 @@ void BeatmapEditorWidget::handleExportBkey()
     );
 
     if (ok) {
-        QMessageBox::information(this, QStringLiteral("Экспорт завершен"),
+        CoverManager::showInfoDialog(this, QStringLiteral("Экспорт завершен"),
             QStringLiteral("Пакет карты успешно экспортирован:\n%1").arg(savePath));
     } else {
-        QMessageBox::critical(this, QStringLiteral("Ошибка экспорта"),
+        CoverManager::showMediaErrorDialog(this, QStringLiteral("Ошибка экспорта"),
             QStringLiteral("Не удалось экспортировать карту:\n%1").arg(error));
     }
 }
