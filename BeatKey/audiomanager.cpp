@@ -5,6 +5,8 @@
 #include <QAudioOutput>
 #include <QSoundEffect>
 #include <QFileInfo>
+#include <QCoreApplication>
+#include <QDir>
 #include <QDebug>
 #include <algorithm>
 
@@ -63,21 +65,60 @@ void AudioManager::initMusicPlayer()
     });
 }
 
+static QUrl toMediaUrl(const QString &sourcePath)
+{
+    if (sourcePath.startsWith(QStringLiteral("qrc:/")) || sourcePath.startsWith(QStringLiteral(":/"))) {
+        return QUrl(sourcePath);
+    }
+    if (QFileInfo::exists(sourcePath)) {
+        return QUrl::fromLocalFile(sourcePath);
+    }
+    return QUrl(sourcePath);
+}
+
+static QString resolveHybridAudioSource(const QString &baseName,
+                                        const QStringList &extensions,
+                                        const QString &qrcFallback)
+{
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString curDir = QDir::currentPath();
+    const QStringList subDirs = {
+        appDir + QStringLiteral("/assets/audio/"),
+        appDir + QStringLiteral("/assets/skins/"),
+        appDir + QStringLiteral("/assets/"),
+        curDir + QStringLiteral("/assets/audio/"),
+        curDir + QStringLiteral("/assets/")
+    };
+
+    for (const QString &dir : subDirs) {
+        for (const QString &ext : extensions) {
+            const QString candidate = dir + baseName + QLatin1Char('.') + ext;
+            if (QFileInfo::exists(candidate)) {
+                return candidate;
+            }
+        }
+    }
+    return qrcFallback;
+}
+
 static QSoundEffect* createSoundEffect(QObject *parent, const QString &sourcePath)
 {
     auto *effect = new QSoundEffect(parent);
-    effect->setSource(QUrl(sourcePath));
+    effect->setSource(toMediaUrl(sourcePath));
     return effect;
 }
 
 void AudioManager::initSoundEffects()
 {
-    m_sfxHit         = createSoundEffect(this, AudioPaths::SFX_HIT);
-    m_sfxMiss        = createSoundEffect(this, AudioPaths::SFX_MISS);
-    m_sfxComboBreak  = createSoundEffect(this, AudioPaths::SFX_COMBO_BREAK);
-    m_sfxMetronome    = createSoundEffect(this, AudioPaths::SFX_METRONOME);
+    const QStringList wavExts = { QStringLiteral("wav") };
+    const QStringList mediaExts = { QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("ogg") };
+
+    m_sfxHit         = createSoundEffect(this, resolveHybridAudioSource(QStringLiteral("hit"), wavExts, AudioPaths::SFX_HIT));
+    m_sfxMiss        = createSoundEffect(this, resolveHybridAudioSource(QStringLiteral("miss"), wavExts, AudioPaths::SFX_MISS));
+    m_sfxComboBreak  = createSoundEffect(this, resolveHybridAudioSource(QStringLiteral("combo_break"), wavExts, AudioPaths::SFX_COMBO_BREAK));
+    m_sfxMetronome   = createSoundEffect(this, AudioPaths::SFX_METRONOME);
     m_sfxCountdown   = createSoundEffect(this, AudioPaths::SFX_COUNTDOWN);
-    m_sfxFail        = createSoundEffect(this, AudioPaths::SFX_FAIL);
+    m_sfxFail        = createSoundEffect(this, resolveHybridAudioSource(QStringLiteral("fail"), wavExts, AudioPaths::SFX_FAIL));
     m_sfxClick       = createSoundEffect(this, AudioPaths::SFX_CLICK);
     m_sfxHover       = createSoundEffect(this, AudioPaths::SFX_HOVER);
 
@@ -85,13 +126,29 @@ void AudioManager::initSoundEffects()
     m_clearPlayer = new QMediaPlayer(this);
     m_clearPlayer->setAudioOutput(m_clearOutput);
     m_clearPlayer->setLoops(QMediaPlayer::Once);
-    m_clearPlayer->setSource(QUrl(AudioPaths::SFX_CLEAR));
+    m_clearPlayer->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("clear"), mediaExts, AudioPaths::SFX_CLEAR)));
 
     m_introOutput = new QAudioOutput(this);
     m_introPlayer = new QMediaPlayer(this);
     m_introPlayer->setAudioOutput(m_introOutput);
     m_introPlayer->setLoops(QMediaPlayer::Once);
     m_introPlayer->setSource(QUrl(AudioPaths::SFX_INTRO));
+}
+
+void AudioManager::reloadAudioAssets()
+{
+    const QStringList wavExts = { QStringLiteral("wav") };
+    const QStringList mediaExts = { QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("ogg") };
+
+    if (m_sfxHit)        m_sfxHit->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("hit"), wavExts, AudioPaths::SFX_HIT)));
+    if (m_sfxMiss)       m_sfxMiss->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("miss"), wavExts, AudioPaths::SFX_MISS)));
+    if (m_sfxComboBreak) m_sfxComboBreak->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("combo_break"), wavExts, AudioPaths::SFX_COMBO_BREAK)));
+    if (m_sfxFail)       m_sfxFail->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("fail"), wavExts, AudioPaths::SFX_FAIL)));
+    if (m_clearPlayer) {
+        m_clearPlayer->stop();
+        m_clearPlayer->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("clear"), mediaExts, AudioPaths::SFX_CLEAR)));
+    }
+    updateVolumes();
 }
 
 QUrl AudioManager::resolveUrl(const QString &sourcePath) const
@@ -113,12 +170,14 @@ QUrl AudioManager::resolveUrl(const QString &sourcePath) const
 
 void AudioManager::playMenuMusic()
 {
-    playTrack(AudioPaths::MENU_THEME, true);
+    const QStringList mediaExts = { QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("ogg") };
+    playTrack(resolveHybridAudioSource(QStringLiteral("menu_theme"), mediaExts, AudioPaths::MENU_THEME), true);
 }
 
 void AudioManager::playResultsMusic()
 {
-    playTrack(AudioPaths::RESULTS_THEME, true);
+    const QStringList mediaExts = { QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("ogg") };
+    playTrack(resolveHybridAudioSource(QStringLiteral("results_theme"), mediaExts, AudioPaths::RESULTS_THEME), true);
 }
 
 void AudioManager::playTrack(const QString &sourcePath, bool loop)
@@ -242,6 +301,11 @@ void AudioManager::playFailSound()
 void AudioManager::playClearSound()
 {
     if (!m_clearPlayer) return;
+    const QStringList mediaExts = { QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("ogg") };
+    const QUrl targetUrl = toMediaUrl(resolveHybridAudioSource(QStringLiteral("clear"), mediaExts, AudioPaths::SFX_CLEAR));
+    if (m_clearPlayer->source() != targetUrl) {
+        m_clearPlayer->setSource(targetUrl);
+    }
     m_clearPlayer->stop();
     m_clearPlayer->setPosition(0);
     m_clearPlayer->play();

@@ -16,6 +16,11 @@
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QToolTip>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QDir>
+#include <QFile>
+#include <QCoreApplication>
 
 // ============================================================================
 // KeyBindButton Implementation
@@ -529,6 +534,111 @@ void SettingsWidget::setupUi()
         videoLayout->addWidget(m_hitAnimCheckBox);
 
         contentLayout->addWidget(createSection(QStringLiteral("Отображение экрана"), videoContent));
+    }
+
+    // 6. Custom Skins & Audio Assets Section
+    {
+        auto *assetsContent = new QWidget(contentWidget);
+        assetsContent->setStyleSheet(QStringLiteral("border:none; background:transparent;"));
+        auto *assetsLayout = new QHBoxLayout(assetsContent);
+        assetsLayout->setContentsMargins(0, 0, 0, 0);
+        assetsLayout->setSpacing(12);
+
+        auto *openAssetsBtn = new QPushButton(QStringLiteral("Открыть папку скинов и звуков"), assetsContent);
+        openAssetsBtn->setCursor(Qt::PointingHandCursor);
+        openAssetsBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        connect(openAssetsBtn, &QPushButton::clicked, this, []() {
+            AudioManager::instance().playClickSound();
+            const QString assetsDir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets");
+            QDir().mkpath(assetsDir);
+            QDesktopServices::openUrl(QUrl::fromLocalFile(assetsDir));
+        });
+
+        auto *extractDefaultsBtn = new QPushButton(QStringLiteral("↺"), assetsContent);
+        extractDefaultsBtn->setCursor(Qt::PointingHandCursor);
+        extractDefaultsBtn->setFixedSize(38, 38);
+        extractDefaultsBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        extractDefaultsBtn->setToolTip(QStringLiteral("Извлечь стандартные файлы скинов, звуков и README.txt в папку assets"));
+        connect(extractDefaultsBtn, &QPushButton::clicked, this, [this]() {
+            if (!showConfirmStep(
+                    QStringLiteral("Извлечение стандартных ресурсов"),
+                    QStringLiteral("Эта кнопка скопирует в папку assets стандартные файлы нот, зоны нажатия, звуков и инструкцию README.txt из игры.\n\n"
+                                   "Если вы уже изменяли одноименные файлы в этой папке, они будут перезаписаны стандартными.\n"
+                                   "Продолжить?"),
+                    QStringLiteral("Да, извлечь"),
+                    1)) {
+                return;
+            }
+
+            const QString assetsDir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets");
+            const QString audioDir = assetsDir + QStringLiteral("/audio");
+            QDir().mkpath(audioDir);
+
+            struct AssetEntry {
+                const char *qrcPath;
+                const char *relDestPath;
+            };
+            static const AssetEntry entries[] = {
+                { ":/assets/images/game_note.png",   "/game_note.png" },
+                { ":/assets/images/hit_target.png",  "/hit_target.png" },
+                { ":/assets/audio/hit.wav",          "/audio/hit.wav" },
+                { ":/assets/audio/miss.wav",         "/audio/miss.wav" },
+                { ":/assets/audio/combo_break.wav",  "/audio/combo_break.wav" },
+                { ":/assets/audio/fail.wav",         "/audio/fail.wav" },
+                { ":/assets/audio/clear.mp3",        "/audio/clear.mp3" },
+                { ":/assets/audio/menu_theme.mp3",   "/audio/menu_theme.mp3" }
+            };
+
+            for (const auto &entry : entries) {
+                const QString src = QString::fromLatin1(entry.qrcPath);
+                const QString dst = assetsDir + QString::fromLatin1(entry.relDestPath);
+                if (QFile::exists(dst)) {
+                    QFile::setPermissions(dst, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                               QFileDevice::ReadUser  | QFileDevice::WriteUser);
+                    QFile::remove(dst);
+                }
+                if (QFile::copy(src, dst)) {
+                    QFile::setPermissions(dst, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                               QFileDevice::ReadUser  | QFileDevice::WriteUser);
+                }
+            }
+
+            const QString readmePath = assetsDir + QStringLiteral("/README.txt");
+            QFile readmeFile(readmePath);
+            if (readmeFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+                const QByteArray readmeContent = QStringLiteral(
+                    "BeatKey — руководство по кастомизации скинов и звуков\n"
+                    "====================================================\n\n"
+                    "Файлы в этой папке заменяют стандартные ресурсы игры без пересборки.\n"
+                    "Если какого-то файла нет в папке, игра автоматически берет встроенный оригинал.\n\n"
+                    "1. Картинки игрового процесса (формат PNG):\n"
+                    "   - game_note.png (или note.png)      — текстура ноты\n"
+                    "   - hit_target.png (или target.png)  — рамка зоны нажатия\n\n"
+                    "2. Звуки ударов и событий (папка audio/, строго формат WAV):\n"
+                    "   - audio/hit.wav          — звук попадания по ноте\n"
+                    "   - audio/miss.wav         — звук промаха\n"
+                    "   - audio/combo_break.wav  — звук потери комбо\n"
+                    "   - audio/fail.wav         — звук поражения\n\n"
+                    "3. Музыка и финал карты (папка audio/, форматы MP3, WAV или OGG):\n"
+                    "   - audio/clear.mp3          — звук прохождения карты\n"
+                    "   - audio/menu_theme.mp3     — фоновая музыка главного меню\n"
+                ).toUtf8();
+                readmeFile.write(readmeContent);
+                readmeFile.close();
+            }
+
+            AudioManager::instance().reloadAudioAssets();
+            showFinalInfo(
+                QStringLiteral("Ресурсы извлечены"),
+                QStringLiteral("Стандартные файлы скинов, звуков и README.txt сохранены в папку:\n%1").arg(assetsDir)
+            );
+        });
+
+        assetsLayout->addWidget(openAssetsBtn);
+        assetsLayout->addWidget(extractDefaultsBtn);
+        assetsLayout->addStretch(1);
+
+        contentLayout->addWidget(createSection(QStringLiteral("Скины и звуки"), assetsContent));
     }
 
     scrollArea->setWidget(contentWidget);
