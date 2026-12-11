@@ -4,11 +4,14 @@
 #include <QWidget>
 #include <QVector>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
 #include <QListWidget>
 #include <QFrame>
 
 #include "beatmap.h"
+
+class MarqueeLabel;
 
 /**
  * @brief EditorHubWidget acts as the beatmap management hub for the editor.
@@ -24,7 +27,8 @@ public:
     explicit EditorHubWidget(QWidget *parent = nullptr);
     ~EditorHubWidget() override = default;
 
-    void refreshMapList();
+    void refreshMapList(bool deferPreview = false);
+    void preloadMaps();
 
 signals:
     void backRequested();
@@ -39,9 +43,14 @@ private slots:
     void handleCreateNewMap();
     void handleImportFolder();
     void handleMapSelected(int row);
+    void selectMapSilently(int row);
 
 private:
+    void refreshMapListInternal(bool preloadOnly, bool deferPreview);
+    void scheduleDeferredPreview(const Beatmap &map);
+    void selectMapInternal(int row, bool triggerMedia);
     void setupUi();
+    void applySearchFilter();
     void updateDetailsCard(const Beatmap &map);
     void updateEmptyStateVisibility();
     void playPreview(const Beatmap &map);
@@ -58,7 +67,10 @@ private:
     QWidget *m_emptyStateWidget;
 
     // Map List (Left column)
+    QLineEdit *m_searchEdit;
     QListWidget *m_mapListWidget;
+    QLabel *m_noSearchResultsLabel;
+    QString m_lastVisibleBkey;
 
     // Large Details Card (Right column)
     QFrame *m_detailsCard;
@@ -71,6 +83,7 @@ private:
     QLabel *m_notesCountLabel;
     QLabel *m_durationLabel;
     QPushButton *m_startEditBtn;
+    QVector<MarqueeLabel*> m_cardTitleLabels;
 };
 
 #endif // EDITORHUBWIDGET_H

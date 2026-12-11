@@ -17,6 +17,7 @@
 #include <QFileDialog>
 #include <QStandardPaths>
 #include <QFile>
+#include <QTimer>
 
 EditorHubWidget::EditorHubWidget(QWidget *parent)
     : QWidget(parent)
@@ -25,7 +26,9 @@ EditorHubWidget::EditorHubWidget(QWidget *parent)
     , m_createMapBtn(nullptr)
     , m_contentContainer(nullptr)
     , m_emptyStateWidget(nullptr)
+    , m_searchEdit(nullptr)
     , m_mapListWidget(nullptr)
+    , m_noSearchResultsLabel(nullptr)
     , m_detailsCard(nullptr)
     , m_coverArtLabel(nullptr)
     , m_titleLabel(nullptr)
@@ -51,7 +54,7 @@ void EditorHubWidget::paintEvent(QPaintEvent *event)
 void EditorHubWidget::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
-    refreshMapList();
+    refreshMapList(true);
 }
 
 void EditorHubWidget::setupUi()
@@ -111,51 +114,28 @@ void EditorHubWidget::setupUi()
     contentLayout->setContentsMargins(0, 0, 0, 0);
     contentLayout->setSpacing(25);
 
-    // 1. Map List (Left column)
-    m_mapListWidget = new QListWidget(m_contentContainer);
-    m_mapListWidget->setMinimumWidth(360);
-    m_mapListWidget->setMaximumWidth(440);
-    m_mapListWidget->setStyleSheet(QStringLiteral(
-        "QListWidget {"
-        "  background: rgba(28, 20, 48, 180);"
-        "  border: 1px solid #5a388f;"
-        "  border-radius: 12px;"
-        "  padding: 8px;"
-        "  outline: none;"
-        "}"
-        "QListWidget::item {"
-        "  background: #251b3d;"
-        "  border: 1px solid #553388;"
-        "  border-radius: 8px;"
-        "  padding: 12px 14px;"
-        "  margin-bottom: 8px;"
-        "  color: #ffffff;"
-        "  font-family: 'Segoe UI', sans-serif;"
-        "  font-size: 14px;"
-        "}"
-        "QListWidget::item:hover {"
-        "  background: #3a2b56;"
-        "  border: 1px solid #7d44cf;"
-        "}"
-        "QListWidget::item:selected {"
-        "  background: qlineargradient(x1:0, y1:0, x2:1, y2:0, stop:0 #5c2bb8, stop:1 #8e44ad);"
-        "  border: 1px solid #a259ff;"
-        "  font-weight: bold;"
-        "}"
-    ));
+    // 1. Map Search & List (Left column)
+    QWidget *leftColumnWidget = SongSelectWidget::createSearchColumn(
+        m_contentContainer, 360, 440,
+        m_searchEdit, m_mapListWidget, m_noSearchResultsLabel
+    );
+    connect(m_searchEdit, &QLineEdit::textChanged, this, [this](const QString &) {
+        applySearchFilter();
+    });
     connect(m_mapListWidget, &QListWidget::currentRowChanged,
             this, &EditorHubWidget::handleMapSelected);
     connect(m_mapListWidget, &QListWidget::itemClicked, this, [this](QListWidgetItem *item) {
         int row = m_mapListWidget->row(item);
         if (row >= 0 && row < m_loadedBeatmaps.size()) {
             const Beatmap &map = m_loadedBeatmaps[row];
-            if (!AudioManager::instance().isMusicPlaying()) {
+            if (!AudioManager::instance().isMusicPlaying() ||
+                AudioManager::instance().currentTrackSource() != map.extractedAudioPath) {
                 playPreview(map);
             }
         }
     });
 
-    contentLayout->addWidget(m_mapListWidget);
+    contentLayout->addWidget(leftColumnWidget);
 
     // 2. Details Card (Right column)
     m_detailsCard = new QFrame(m_contentContainer);
@@ -185,9 +165,8 @@ void EditorHubWidget::setupUi()
     m_coverArtLabel = new QLabel(m_detailsCard);
     m_coverArtLabel->setFixedSize(140, 140);
     m_coverArtLabel->setStyleSheet(QStringLiteral(
-        "background: #181128;"
-        "border: 1px solid #65439c;"
-        "border-radius: 12px;"
+        "background: transparent;"
+        "border: none;"
         "color: #7d6b99;"
         "font-size: 13px;"
     ));
@@ -324,36 +303,179 @@ void EditorHubWidget::setupUi()
     mainLayout->addWidget(m_emptyStateWidget, 1);
 }
 
-void EditorHubWidget::refreshMapList()
+void EditorHubWidget::preloadMaps()
+{
+    refreshMapListInternal(true, false);
+}
+
+void EditorHubWidget::refreshMapList(bool deferPreview)
+{
+    refreshMapListInternal(false, deferPreview);
+}
+
+void EditorHubWidget::scheduleDeferredPreview(const Beatmap &map)
+{
+    const QString scheduledBkey = map.bkeyFilePath;
+    const Beatmap scheduledMap = map;
+    QTimer::singleShot(220, this, [this, scheduledBkey, scheduledMap]() {
+        if (!isVisible() || m_lastVisibleBkey != scheduledBkey) {
+            return;
+        }
+        if (!AudioManager::instance().isMusicPlaying() ||
+            AudioManager::instance().currentTrackSource() != scheduledMap.extractedAudioPath) {
+            playPreview(scheduledMap);
+        }
+    });
+}
+
+void EditorHubWidget::refreshMapListInternal(bool preloadOnly, bool deferPreview)
 {
     QString targetDir = SongSelectWidget::songsDirectory();
 
     QStringList errors;
-    m_loadedBeatmaps = BeatmapManager::instance().loadAllFromDirectory(targetDir, &errors);
+    QVector<DuplicateBeatmapGroup> duplicates;
+    QVector<Beatmap> newMaps = BeatmapManager::instance().loadAllFromDirectory(targetDir, &errors, &duplicates);
+    if (!preloadOnly && !duplicates.isEmpty()) {
+        BeatmapManager::instance().promptAndResolveDuplicates(this, duplicates);
+    }
+
+    bool mapsChanged = (newMaps.size() != m_loadedBeatmaps.size());
+    if (!mapsChanged) {
+        for (int i = 0; i < newMaps.size(); ++i) {
+            if (newMaps[i].id != m_loadedBeatmaps[i].id ||
+                newMaps[i].bkeyFilePath != m_loadedBeatmaps[i].bkeyFilePath) {
+                mapsChanged = true;
+                break;
+            }
+        }
+    }
+
+    if (!mapsChanged && m_mapListWidget->count() == newMaps.size() && !newMaps.isEmpty()) {
+        if (m_searchEdit && !m_searchEdit->text().trimmed().isEmpty()) {
+            applySearchFilter();
+        }
+        int curRow = m_mapListWidget->currentRow();
+        if (curRow >= 0 && curRow < m_loadedBeatmaps.size()) {
+            const Beatmap &map = m_loadedBeatmaps[curRow];
+            if (m_lastVisibleBkey != map.bkeyFilePath) {
+                m_lastVisibleBkey = map.bkeyFilePath;
+                updateDetailsCard(map);
+            }
+            if (!preloadOnly) {
+                if (deferPreview) {
+                    scheduleDeferredPreview(map);
+                } else if (!AudioManager::instance().isMusicPlaying() ||
+                           AudioManager::instance().currentTrackSource() != map.extractedAudioPath) {
+                    playPreview(map);
+                }
+            }
+        }
+        return;
+    }
+
+    int previousSelectedRow = m_mapListWidget->currentRow();
+    QString previousSelectedBkey = (previousSelectedRow >= 0 && previousSelectedRow < m_loadedBeatmaps.size())
+        ? m_loadedBeatmaps[previousSelectedRow].bkeyFilePath : QString();
+
+    m_loadedBeatmaps = newMaps;
 
     {
         const QSignalBlocker blocker(m_mapListWidget);
         m_mapListWidget->clear();
+        m_cardTitleLabels.clear();
         for (const auto &map : m_loadedBeatmaps) {
-            QString itemText = QStringLiteral("%1 — %2\n[%3 • %4]")
-                .arg(map.meta.artist, map.meta.title, map.meta.difficultyName, map.formattedBpm());
-            m_mapListWidget->addItem(itemText);
+            auto *item = new QListWidgetItem();
+            item->setSizeHint(QSize(0, 64));
+
+            auto *cardWidget = new QWidget();
+            cardWidget->setAttribute(Qt::WA_TransparentForMouseEvents);
+            auto *cardLayout = new QHBoxLayout(cardWidget);
+            cardLayout->setContentsMargins(8, 4, 8, 4);
+            cardLayout->setSpacing(10);
+
+            // Миниатюра обложки (40x40 с достаточными отступами)
+            auto *coverLabel = new QLabel(cardWidget);
+            coverLabel->setFixedSize(40, 40);
+            coverLabel->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+            QPixmap coverPix = map.coverImage;
+            if (coverPix.isNull()) {
+                coverPix = CoverManager::standardCoverPixmap(CoverManager::StandardCover::Standard2);
+            }
+            coverLabel->setPixmap(CoverManager::createRoundedThumbnail(coverPix, 40, 6));
+            cardLayout->addWidget(coverLabel);
+
+            // Текстовый блок
+            auto *textLayout = new QVBoxLayout();
+            textLayout->setSpacing(2);
+            textLayout->setContentsMargins(0, 0, 0, 0);
+
+            auto *titleLabel = new MarqueeLabel(QStringLiteral("%1 — %2").arg(map.meta.title, map.meta.artist), cardWidget);
+            titleLabel->setLabelFont(QFont(QStringLiteral("Segoe UI"), 13, QFont::DemiBold));
+            titleLabel->setTextColor(Theme::Colors::TextPrimary);
+
+            auto *subLabel = new QLabel(QStringLiteral("[%1 • %2]").arg(map.meta.difficultyName, map.formattedBpm()), cardWidget);
+            subLabel->setStyleSheet(QStringLiteral(
+                "color: #bb9af7; font-family: 'Segoe UI', sans-serif; font-size: 11px; background: transparent;"
+            ));
+
+            textLayout->addWidget(titleLabel);
+            textLayout->addWidget(subLabel);
+            cardLayout->addLayout(textLayout, 1);
+
+            m_cardTitleLabels.append(titleLabel);
+            m_mapListWidget->addItem(item);
+            m_mapListWidget->setItemWidget(item, cardWidget);
         }
 
         if (!m_loadedBeatmaps.isEmpty()) {
-            m_mapListWidget->setCurrentRow(0);
+            int targetRow = 0;
+            if (!previousSelectedBkey.isEmpty()) {
+                for (int i = 0; i < m_loadedBeatmaps.size(); ++i) {
+                    if (m_loadedBeatmaps[i].bkeyFilePath == previousSelectedBkey) {
+                        targetRow = i;
+                        break;
+                    }
+                }
+            }
+            m_mapListWidget->setCurrentRow(targetRow);
+            selectMapInternal(targetRow, false);
         }
     }
 
     updateEmptyStateVisibility();
+    applySearchFilter();
 
     if (!m_loadedBeatmaps.isEmpty()) {
-        m_mapListWidget->scrollToTop();
-        updateDetailsCard(m_loadedBeatmaps[0]);
-        playPreview(m_loadedBeatmaps[0]);
-    } else {
+        int curRow = m_mapListWidget->currentRow();
+        if (curRow >= 0 && curRow < m_loadedBeatmaps.size()) {
+            const Beatmap &map = m_loadedBeatmaps[curRow];
+            m_lastVisibleBkey = map.bkeyFilePath;
+            updateDetailsCard(map);
+            if (!preloadOnly) {
+                if (deferPreview) {
+                    scheduleDeferredPreview(map);
+                } else {
+                    playPreview(map);
+                }
+            }
+        }
+    } else if (!preloadOnly) {
         AudioManager::instance().playMenuMusic();
     }
+}
+
+void EditorHubWidget::applySearchFilter()
+{
+    SongSelectWidget::applyBeatmapSearchFilter(
+        m_mapListWidget,
+        m_loadedBeatmaps,
+        m_cardTitleLabels,
+        m_noSearchResultsLabel,
+        m_startEditBtn,
+        m_lastVisibleBkey,
+        m_searchEdit ? m_searchEdit->text() : QString(),
+        [this](int row) { selectMapSilently(row); }
+    );
 }
 
 void EditorHubWidget::updateEmptyStateVisibility()
@@ -435,14 +557,33 @@ void EditorHubWidget::playPreview(const Beatmap &map)
     }
 }
 
-void EditorHubWidget::handleMapSelected(int row)
+void EditorHubWidget::selectMapSilently(int row)
+{
+    selectMapInternal(row, true);
+}
+
+void EditorHubWidget::selectMapInternal(int row, bool triggerMedia)
 {
     if (row < 0 || row >= m_loadedBeatmaps.size()) return;
 
-    AudioManager::instance().playClickSound();
+    for (int i = 0; i < m_cardTitleLabels.size(); ++i) {
+        if (m_cardTitleLabels[i]) {
+            m_cardTitleLabels[i]->setActive(i == row);
+        }
+    }
+
     const Beatmap &map = m_loadedBeatmaps[row];
+    m_lastVisibleBkey = map.bkeyFilePath;
     updateDetailsCard(map);
-    playPreview(map);
+    if (triggerMedia) {
+        playPreview(map);
+    }
+}
+
+void EditorHubWidget::handleMapSelected(int row)
+{
+    AudioManager::instance().playClickSound();
+    selectMapSilently(row);
 }
 
 void EditorHubWidget::updateDetailsCard(const Beatmap &map)
@@ -461,7 +602,8 @@ void EditorHubWidget::updateDetailsCard(const Beatmap &map)
         cover = CoverManager::standardCoverPixmap(CoverManager::StandardCover::Standard2);
     }
     if (!cover.isNull()) {
-        m_coverArtLabel->setPixmap(cover.scaled(m_coverArtLabel->size(), Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation));
+        m_coverArtLabel->setStyleSheet(QStringLiteral("background: transparent; border: none;"));
+        m_coverArtLabel->setPixmap(CoverManager::createRoundedThumbnail(cover, 140, 12));
     } else {
         m_coverArtLabel->clear();
         m_coverArtLabel->setText(QStringLiteral("Нет обложки"));

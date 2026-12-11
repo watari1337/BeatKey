@@ -4,10 +4,16 @@
 #include <QWidget>
 #include <QLabel>
 #include <QPushButton>
+#include <QPixmap>
 
 #include "gameresult.h"
 
-class LeaderboardManager;
+class QVariantAnimation;
+class QGraphicsOpacityEffect;
+class QVBoxLayout;
+class RankBadgeWidget;
+class ResultsVeilOverlay;
+class ResultsGlassCard;
 
 /**
  * @brief ResultsWidget отображает экран итоговых результатов и достижений после завершения карты.
@@ -31,17 +37,23 @@ signals:
     void exitRequested();
 
 protected:
+    void showEvent(QShowEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
 
 private:
     void setupUi();
-    QWidget* createStatCard(const QString &title, const QString &countText, const QColor &accentColor);
+    void playEntranceAnimation();
+    void applyAnimationProgress(qreal progress);
+    QWidget* createStatCard(const QString &title, const QColor &accentColor, QLabel *&outValLabel);
 
     GameResult m_result;
 
+    QWidget *m_contentContainer;
+    QLabel *m_coverThumbLabel;
     QLabel *m_titleLabel;
     QLabel *m_subtitleLabel;
-    QLabel *m_rankBadgeLabel;
+    RankBadgeWidget *m_rankBadge;
     QLabel *m_scoreValueLabel;
     QLabel *m_accuracyValueLabel;
     QLabel *m_maxComboValueLabel;
@@ -54,7 +66,18 @@ private:
     QPushButton *m_retryBtn;
     QPushButton *m_exitBtn;
 
-    LeaderboardManager *m_leaderboardManager;
+    ResultsGlassCard *m_cardContainer;
+    ResultsVeilOverlay *m_veilOverlay;
+    QGraphicsOpacityEffect *m_contentOpacityEffect;
+    QVBoxLayout *m_outerLayout;
+    QVariantAnimation *m_entranceAnim;
+    bool m_pendingAnimation = false;
+    qreal m_bgBrightenProgress = 1.0;
+    qreal m_rankGlowAlpha = 0.0;
+    QColor m_rankAccentColor;
+    QPixmap m_cachedBg;
+    QSize m_cachedBgSize;
+    qreal m_cachedBgDpr = 0.0;
 };
 
 #endif // RESULTSWIDGET_H

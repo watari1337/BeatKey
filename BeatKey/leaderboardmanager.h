@@ -5,6 +5,7 @@
 #include <QString>
 #include <QList>
 #include <QUrl>
+#include <QHash>
 #include <QNetworkAccessManager>
 #include <QNetworkRequest>
 #include <QNetworkReply>
@@ -21,6 +22,8 @@ class LeaderboardManager : public QObject
     Q_OBJECT
 
 public:
+    static LeaderboardManager& instance();
+
     explicit LeaderboardManager(QObject *parent = nullptr);
     ~LeaderboardManager() override;
 
@@ -43,6 +46,16 @@ public:
      * @param limit Количество возвращаемых строк (по умолчанию 10).
      */
     void fetchLeaderboard(const QString &mapHash, int limit = 10);
+
+    /**
+     * @brief Запросить только локальные рекорды по карте.
+     */
+    void fetchLocalLeaderboard(const QString &mapHash, int limit = 10);
+
+    /**
+     * @brief Запросить глобальные рекорды с опциональным принудительным обновлением кэша.
+     */
+    void fetchGlobalLeaderboard(const QString &mapHash, int limit = 10, bool forceRefresh = false);
 
     /**
      * @brief Отправить рекорд игрока по заданной карте в Firebase.
@@ -75,6 +88,11 @@ public:
      * @brief Полная очистка локальной истории рекордов.
      */
     void clearLocalScores();
+
+    /**
+     * @brief Найти лучший результат конкретного игрока в списке записей.
+     */
+    static ScoreRecord findUserRecord(const QList<ScoreRecord> &records, const QString &userId, const QString &nickname = QString());
 
 signals:
     /**
@@ -112,13 +130,17 @@ private slots:
 
 private:
     QUrl makeMapUrl(const QString &mapHash) const;
-    QUrl makePlayerUrl(const QString &mapHash, const QString &nickname) const;
+    QUrl makePlayerUrl(const QString &mapHash, const QString &playerId) const;
     QNetworkRequest makeRequest(const QUrl &url) const;
 
     QNetworkAccessManager *m_networkManager;
     QString m_firebaseUrl;
     QString m_localScoresPath;
     int m_timeoutMs;
+
+    QHash<QString, QList<ScoreRecord>> m_globalCache;
+    QHash<QString, qint64> m_cacheTimestamps;
+    static constexpr qint64 CACHE_LIFETIME_MS = 60000;
 };
 
 #endif // LEADERBOARDMANAGER_H

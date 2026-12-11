@@ -306,7 +306,7 @@ void NewBeatmapDialog::setupUi()
     bpmCol->setSpacing(4);
     bpmCol->addWidget(createFieldLabel(QStringLiteral("Темп (BPM)"), m_advancedContainer));
     m_bpmSpin = new QDoubleSpinBox(m_advancedContainer);
-    m_bpmSpin->setRange(30.0, 300.0);
+    m_bpmSpin->setRange(30.0, 1999.0);
     m_bpmSpin->setValue(120.0);
     m_bpmSpin->setSingleStep(1.0);
     m_bpmSpin->setDecimals(1);
@@ -474,10 +474,12 @@ bool NewBeatmapDialog::validateForm()
     bool hasErrors = false;
 
     // 1. Audio validation
-    if (m_selectedAudioPath.isEmpty() || !QFileInfo::exists(m_selectedAudioPath)) {
+    QString audioValidateErr;
+    if (m_selectedAudioPath.isEmpty() || !QFileInfo::exists(m_selectedAudioPath) ||
+        !CoverManager::validateAudioFile(m_selectedAudioPath, &audioValidateErr)) {
         m_chooseAudioBtn->setStyleSheet(Theme::errorButtonStyle());
-        m_audioPathLabel->setText(QStringLiteral("Файл не выбран!"));
-        m_audioPathLabel->setStyleSheet(QStringLiteral("color: #e57388; font-size: 12px; font-weight: normal;"));
+        m_audioPathLabel->setText(m_selectedAudioPath.isEmpty() ? QStringLiteral("Файл не выбран!") : QStringLiteral("Некорректный аудиофайл!"));
+        m_audioPathLabel->setStyleSheet(Theme::statusLabelErrorStyle());
         hasErrors = true;
     } else {
         m_chooseAudioBtn->setStyleSheet(Theme::secondaryButtonStyle());

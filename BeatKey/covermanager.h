@@ -50,12 +50,31 @@ public:
                                      QString *errorMessage = nullptr);
 
     /**
+     * @brief Создает квадратную скругленную миниатюру обложки заданного размера.
+     * @param src Исходное изображение.
+     * @param size Размер стороны квадрата (в пикселях).
+     * @param radius Радиус скругления углов.
+     */
+    static QPixmap createRoundedThumbnail(const QPixmap &src, int size = 48, int radius = 8);
+
+    /**
      * @brief Проверяет формат и целостность аудиофайла трека (.mp3, .wav, .ogg).
      * @param filePath Путь к аудиофайлу на диске.
      * @param errorMessage Опциональный указатель для возврата читаемого текста ошибки.
      * @return true, если файл существует, имеет поддерживаемый формат и валидную структуру.
      */
     static bool validateAudioFile(const QString &filePath,
+                                  QString *errorMessage = nullptr);
+
+    /**
+     * @brief Проверяет внутреннюю структуру байтов аудиофайла (.mp3, .wav, .ogg).
+     * @param data Байтовый массив файла.
+     * @param extensionHint Расширение файла без точки ("mp3", "wav", "ogg").
+     * @param errorMessage Опциональный указатель для возврата читаемого текста ошибки.
+     * @return true, если данные соответствуют реальному валидному аудиопотоку.
+     */
+    static bool validateAudioData(const QByteArray &data,
+                                  const QString &extensionHint,
                                   QString *errorMessage = nullptr);
 
     /**
@@ -67,6 +86,27 @@ public:
     static void showMediaErrorDialog(QWidget *parent,
                                      const QString &title,
                                      const QString &message);
+
+    /**
+     * @brief Отображает информационное модальное окно с кнопкой «ОК» в стиле игры.
+     * @param parent Родительский виджет.
+     * @param title Заголовок окна.
+     * @param message Текст сообщения.
+     */
+    static void showInfoDialog(QWidget *parent,
+                               const QString &title,
+                               const QString &message);
+
+    /**
+     * @brief Отображает модальное окно подтверждения с двумя кнопками выбора в стиле игры.
+     * @return true, если пользователь нажал кнопку подтверждения, иначе false.
+     */
+    static bool showConfirmDialog(QWidget *parent,
+                                  const QString &title,
+                                  const QString &message,
+                                  const QString &confirmText,
+                                  const QString &cancelText,
+                                  bool isDanger = false);
 
 private:
     CoverManager() = default;

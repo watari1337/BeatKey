@@ -7,6 +7,8 @@
 #include "editorhelpdialog.h"
 #include "theme.h"
 #include "covermanager.h"
+#include "songselectwidget.h"
+#include "gameplaywidget.h"
 
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -29,10 +31,10 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
     : QWidget(parent)
     , m_initialDurationMs(0)
     , m_isDurationManuallyEdited(false)
-    , m_backgroundDimPercent(50)
-    , m_backgroundBlurRadius(0)
-    , m_desaturationPercent(0)
-    , m_vignettePercent(50)
+    , m_backgroundDimPercent(SettingsManager::instance().bgDimPercent())
+    , m_backgroundBlurRadius(SettingsManager::instance().bgBlurRadius())
+    , m_desaturationPercent(SettingsManager::instance().bgDesatPercent())
+    , m_vignettePercent(SettingsManager::instance().bgVignettePercent())
     , m_audioDurationMs(120000)
     , m_totalDurationMs(120000)
     , m_isScrubbing(false)
@@ -44,25 +46,17 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
     , m_playbackTimer(new QTimer(this))
     , m_waveform(new AudioWaveform(this))
     , m_clockBaseMs(0)
+    , m_lastReportedPlaybackMs(0.0)
     , m_lastMediaPos(-1)
     , m_isMetadataModified(false)
     , m_isTapRecording(false)
     , m_tabGroup(nullptr)
     , m_tabEditorBtn(nullptr)
     , m_tabDescriptionBtn(nullptr)
-    , m_tabTimingBtn(nullptr)
     , m_tabTestBtn(nullptr)
     , m_editorStack(nullptr)
     , m_descCoverPreview(nullptr)
     , m_descAudioPathLabel(nullptr)
-    , m_descBgDimSlider(nullptr)
-    , m_descBgDimValLabel(nullptr)
-    , m_descBgBlurSlider(nullptr)
-    , m_descBgBlurValLabel(nullptr)
-    , m_descBgDesatSlider(nullptr)
-    , m_descBgDesatValLabel(nullptr)
-    , m_descBgVignetteSlider(nullptr)
-    , m_descBgVignetteValLabel(nullptr)
     , m_headerContainer(nullptr)
     , m_editorToolbar(nullptr)
     , m_topScrollArea(nullptr)
@@ -96,6 +90,9 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
     , m_metaDiffCombo(nullptr)
     , m_metaBpmSpin(nullptr)
     , m_metaOffsetSpin(nullptr)
+    , m_metaPreviewTimeSpin(nullptr)
+    , m_metaScrollSpeedSpin(nullptr)
+    , m_metaHpDrainSpin(nullptr)
     , m_metaDurationSpin(nullptr)
     , m_autoDurationBtn(nullptr)
     , m_metaChooseCoverBtn(nullptr)
@@ -104,9 +101,15 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
     , m_metaAudioLabel(nullptr)
     , m_quantPresetCombo(nullptr)
     , m_quantCustomSpin(nullptr)
+    , m_sideBpmSpin(nullptr)
+    , m_sideOffsetSpin(nullptr)
+    , m_sideDurationSpin(nullptr)
+    , m_sideAutoDurationBtn(nullptr)
     , m_selCountLabel(nullptr)
     , m_selTimeLabel(nullptr)
     , m_selDeleteBtn(nullptr)
+    , m_playHitsoundsCheckBox(nullptr)
+    , m_lastHitSoundCheckTimeMs(-1.0)
     , m_statTotalNotes(nullptr)
     , m_statDuration(nullptr)
     , m_statNps(nullptr)
@@ -115,8 +118,28 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
     setFocusPolicy(Qt::StrongFocus);
 
     m_mediaPlayer->setAudioOutput(m_audioOutput);
-    m_audioOutput->setVolume(SettingsManager::instance().musicVolume() / 100.0f);
+    updateAudioVolumes();
 
+    connect(&SettingsManager::instance(), &SettingsManager::masterVolumeChanged,
+            this, &BeatmapEditorWidget::updateAudioVolumes);
+    connect(&SettingsManager::instance(), &SettingsManager::musicVolumeChanged,
+            this, &BeatmapEditorWidget::updateAudioVolumes);
+    connect(&SettingsManager::instance(), &SettingsManager::audioOffsetChanged,
+            this, [this](int offsetMs) {
+                if (!isPlaybackActive() && m_mediaPlayer) {
+                    int targetAudioPos = qMax(0, static_cast<int>(std::round(m_currentChartTimeMs)) + offsetMs);
+                    m_clockBaseMs = targetAudioPos;
+                    m_lastMediaPos = targetAudioPos;
+                    m_mediaPlayer->setPosition(targetAudioPos);
+                }
+            });
+    connect(m_mediaPlayer, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        if (status == QMediaPlayer::LoadedMedia || status == QMediaPlayer::BufferedMedia) {
+            updateAudioVolumes();
+        }
+    });
+
+    m_playbackTimer->setTimerType(Qt::PreciseTimer);
     connect(m_playbackTimer, &QTimer::timeout, this, &BeatmapEditorWidget::updatePlaybackTick);
 
     connect(m_mediaPlayer, &QMediaPlayer::durationChanged, this, [this](qint64 d) {
@@ -138,26 +161,27 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
         m_timelineCanvas->update();
     });
 
-    connect(m_mediaPlayer, &QMediaPlayer::positionChanged, this, [this](qint64 pos) {
-        int currentMs = static_cast<int>(pos);
-        m_timelineCanvas->setCurrentTime(currentMs);
-        updateTimeDisplay(currentMs);
-    });
-
     connect(m_mediaPlayer, &QMediaPlayer::playbackStateChanged, this, [this](QMediaPlayer::PlaybackState state) {
         if (state == QMediaPlayer::PlayingState) {
             m_playBtn->setText(QStringLiteral("||"));
             m_audioClock.restart();
             m_clockBaseMs = m_mediaPlayer->position();
             m_lastMediaPos = m_clockBaseMs;
-            m_playbackTimer->start(16);
+            m_lastReportedPlaybackMs = static_cast<double>(m_clockBaseMs);
+            m_lastAudioHitSoundMs = static_cast<double>(m_clockBaseMs);
+            m_lastHitSoundCheckTimeMs = static_cast<double>(m_clockBaseMs - SettingsManager::instance().audioOffsetMs());
+            m_playbackTimer->start(1);
         } else {
-            m_playBtn->setText(QStringLiteral("▶"));
-            m_playbackTimer->stop();
-            m_audioClock.invalidate();
-            if (m_isTapRecording) {
-                // If stopped while recording, commit session
-                handleToggleTapRecord();
+            if (!m_isPreRoll) {
+                m_playBtn->setText(QStringLiteral("▶"));
+                m_playbackTimer->stop();
+                m_audioClock.invalidate();
+                m_lastHitSoundCheckTimeMs = -1.0;
+                m_lastAudioHitSoundMs = -1.0;
+                if (m_isTapRecording) {
+                    // If stopped while recording, commit session
+                    handleToggleTapRecord();
+                }
             }
         }
     });
@@ -173,6 +197,14 @@ BeatmapEditorWidget::BeatmapEditorWidget(QWidget *parent)
     setupUi();
     setupShortcuts();
 
+    connect(&SettingsManager::instance(), &SettingsManager::bgDimPercentChanged, this, [this](int) {
+        update();
+    });
+    connect(&SettingsManager::instance(), &SettingsManager::bgBlurRadiusChanged, this, [this](int) {
+        updateCachedBackground();
+        update();
+    });
+
     // Install application-wide or widget-wide event filter for reliable Space capture
     qApp->installEventFilter(this);
 }
@@ -185,9 +217,20 @@ BeatmapEditorWidget::~BeatmapEditorWidget()
     stopPlayback();
 }
 
+void BeatmapEditorWidget::updateAudioVolumes()
+{
+    if (m_audioOutput) {
+        m_audioOutput->setVolume(SettingsManager::instance().effectiveMusicVolume());
+    }
+}
+
 void BeatmapEditorWidget::showEvent(QShowEvent *event)
 {
     QWidget::showEvent(event);
+    updateAudioVolumes();
+    if (m_playHitsoundsCheckBox) {
+        m_playHitsoundsCheckBox->setChecked(SettingsManager::instance().editorHitsoundsEnabled());
+    }
     if (m_tabEditorBtn) {
         m_tabEditorBtn->setChecked(true);
     }
@@ -231,8 +274,9 @@ void BeatmapEditorWidget::updateCachedBackground()
     QImage img = scaled.copy(cropX, cropY, width(), height()).toImage();
 
     // Cinematic Blur: Fast Box-Filter Downsample & Upsample
-    if (m_backgroundBlurRadius > 0) {
-        int downFactor = 1 + (m_backgroundBlurRadius * 2);
+    int blurRadius = SettingsManager::instance().bgBlurRadius();
+    if (blurRadius > 0) {
+        int downFactor = 1 + (blurRadius * 2);
         int dw = qMax(16, width() / downFactor);
         int dh = qMax(16, height() / downFactor);
         QImage small = img.scaled(dw, dh, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
@@ -240,6 +284,7 @@ void BeatmapEditorWidget::updateCachedBackground()
     }
 
     // Desaturation: Blend RGB toward Greyscale
+    m_desaturationPercent = SettingsManager::instance().bgDesatPercent();
     if (m_desaturationPercent > 0) {
         img = img.convertToFormat(QImage::Format_ARGB32_Premultiplied);
         int desatFactor = qBound(0, m_desaturationPercent, 100);
@@ -278,12 +323,13 @@ void BeatmapEditorWidget::paintEvent(QPaintEvent *event)
         painter.drawPixmap(0, 0, m_cachedBackgroundPixmap);
 
         // 1. Dark dimming overlay based on configurable background dim percent
-        int dimAlpha = qBound(0, static_cast<int>(m_backgroundDimPercent * 2.55), 255);
+        int dimAlpha = qBound(0, static_cast<int>(SettingsManager::instance().bgDimPercent() * 2.55), 255);
         if (dimAlpha > 0) {
             painter.fillRect(rect(), QColor(16, 10, 28, dimAlpha));
         }
 
         // 2. Cinematic Vignette (Radial gradient focusing attention on center)
+        m_vignettePercent = SettingsManager::instance().bgVignettePercent();
         if (m_vignettePercent > 0) {
             double vigStrength = m_vignettePercent / 100.0;
             QRadialGradient radial(rect().center(), qMax(width(), height()) * 0.72);
@@ -344,6 +390,10 @@ bool BeatmapEditorWidget::eventFilter(QObject *watched, QEvent *event)
             if (isTyping) break;
         }
 
+        if (m_editorStack && m_editorStack->currentIndex() == 2) {
+            return QWidget::eventFilter(watched, event);
+        }
+
         if (!isTyping) {
             if (keyEvent->key() == Qt::Key_Space) {
                 handlePlayPauseToggle();
@@ -376,53 +426,79 @@ void BeatmapEditorWidget::setupShortcuts()
     // Undo
     auto *scUndo = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Z), this);
     scUndo->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scUndo, &QShortcut::activated, this, &BeatmapEditorWidget::handleUndo);
+    connect(scUndo, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
+        handleUndo();
+    });
 
     // Redo
     auto *scRedo1 = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_Y), this);
     scRedo1->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scRedo1, &QShortcut::activated, this, &BeatmapEditorWidget::handleRedo);
+    connect(scRedo1, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
+        handleRedo();
+    });
 
     auto *scRedo2 = new QShortcut(QKeySequence(Qt::CTRL | Qt::SHIFT | Qt::Key_Z), this);
     scRedo2->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scRedo2, &QShortcut::activated, this, &BeatmapEditorWidget::handleRedo);
+    connect(scRedo2, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
+        handleRedo();
+    });
 
     // Delete
     auto *scDel = new QShortcut(QKeySequence(Qt::Key_Delete), this);
     scDel->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scDel, &QShortcut::activated, this, &BeatmapEditorWidget::handleDeleteSelection);
+    connect(scDel, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
+        handleDeleteSelection();
+    });
 
     auto *scBksp = new QShortcut(QKeySequence(Qt::Key_Backspace), this);
     scBksp->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scBksp, &QShortcut::activated, this, &BeatmapEditorWidget::handleDeleteSelection);
+    connect(scBksp, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
+        handleDeleteSelection();
+    });
 
     // Step navigation
     auto *scLeft = new QShortcut(QKeySequence(Qt::Key_Left), this);
     scLeft->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scLeft, &QShortcut::activated, this, &BeatmapEditorWidget::handleStepBackward);
+    connect(scLeft, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
+        handleStepBackward();
+    });
 
     auto *scRight = new QShortcut(QKeySequence(Qt::Key_Right), this);
     scRight->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scRight, &QShortcut::activated, this, &BeatmapEditorWidget::handleStepForward);
+    connect(scRight, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
+        handleStepForward();
+    });
 
     // Help (F1)
     auto *scHelp = new QShortcut(QKeySequence(Qt::Key_F1), this);
     scHelp->setContext(Qt::WidgetWithChildrenShortcut);
-    connect(scHelp, &QShortcut::activated, this, &BeatmapEditorWidget::handleShowHelp);
+    connect(scHelp, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
+        handleShowHelp();
+    });
 
     // Select All
     auto *scAll = new QShortcut(QKeySequence(Qt::CTRL | Qt::Key_A), this);
     scAll->setContext(Qt::WidgetWithChildrenShortcut);
     connect(scAll, &QShortcut::activated, this, [this]() {
+        if (m_editorStack && m_editorStack->currentIndex() == 2) return;
         m_timelineCanvas->selectAll();
     });
 }
 
 void BeatmapEditorWidget::setupUi()
 {
-    auto *rootLayout = new QVBoxLayout(this);
-    rootLayout->setContentsMargins(12, 10, 12, 12);
-    rootLayout->setSpacing(8);
+    m_rootLayout = new QVBoxLayout(this);
+    m_rootLayout->setContentsMargins(12, 10, 12, 12);
+    m_rootLayout->setSpacing(8);
+    auto *rootLayout = m_rootLayout;
 
     // ========================================================================
     // Top Bar 1: Header Navigation (Back + Section Tabs + Title + Save/Export Actions)
@@ -452,7 +528,7 @@ void BeatmapEditorWidget::setupUi()
     sepNav->setStyleSheet(QStringLiteral("background: #5a388f; max-width: 1px; margin: 4px 2px;"));
     headerLayout->addWidget(sepNav);
 
-    // 2. Section Navigation Tabs: [Редактор] [Описание] [Тайминг] [Тест]
+    // 2. Section Navigation Tabs: [Редактор] [Описание] [Тест]
     m_tabGroup = new QButtonGroup(this);
     m_tabGroup->setExclusive(true);
 
@@ -481,22 +557,13 @@ void BeatmapEditorWidget::setupUi()
     m_tabGroup->addButton(m_tabDescriptionBtn, 1);
     tabsLayout->addWidget(m_tabDescriptionBtn);
 
-    m_tabTimingBtn = new QPushButton(QStringLiteral("Тайминг"), tabsContainer);
-    m_tabTimingBtn->setFocusPolicy(Qt::NoFocus);
-    m_tabTimingBtn->setCheckable(true);
-    m_tabTimingBtn->setCursor(Qt::PointingHandCursor);
-    m_tabTimingBtn->setStyleSheet(Theme::tabButtonStyle());
-    m_tabTimingBtn->setFixedHeight(32);
-    m_tabGroup->addButton(m_tabTimingBtn, 2);
-    tabsLayout->addWidget(m_tabTimingBtn);
-
     m_tabTestBtn = new QPushButton(QStringLiteral("Тест"), tabsContainer);
     m_tabTestBtn->setFocusPolicy(Qt::NoFocus);
     m_tabTestBtn->setCheckable(true);
     m_tabTestBtn->setCursor(Qt::PointingHandCursor);
     m_tabTestBtn->setStyleSheet(Theme::tabButtonStyle());
     m_tabTestBtn->setFixedHeight(32);
-    m_tabGroup->addButton(m_tabTestBtn, 3);
+    m_tabGroup->addButton(m_tabTestBtn, 2);
     tabsLayout->addWidget(m_tabTestBtn);
 
     connect(m_tabGroup, &QButtonGroup::idClicked, this, &BeatmapEditorWidget::handleTabChanged);
@@ -612,10 +679,11 @@ void BeatmapEditorWidget::setupUi()
     controlsRow->addWidget(m_stopBtn);
 
     m_speedCombo = new QComboBox(toolbarScrollContent);
-    m_speedCombo->addItem(QStringLiteral("0.5x"), 0.5);
+    m_speedCombo->addItem(QStringLiteral("0.25x"), 0.25);
+    m_speedCombo->addItem(QStringLiteral("0.5x"), 0.50);
     m_speedCombo->addItem(QStringLiteral("0.75x"), 0.75);
-    m_speedCombo->addItem(QStringLiteral("1.0x"), 1.0);
-    m_speedCombo->setCurrentIndex(2);
+    m_speedCombo->addItem(QStringLiteral("1.0x"), 1.00);
+    m_speedCombo->setCurrentIndex(3);
     m_speedCombo->setFocusPolicy(Qt::NoFocus);
     m_speedCombo->setCursor(Qt::PointingHandCursor);
     m_speedCombo->setFixedSize(68, 32);
@@ -681,19 +749,12 @@ void BeatmapEditorWidget::setupUi()
     rootLayout->addWidget(m_editorToolbar);
 
     // ========================================================================
-    // Stack of Sections: Editor, Description, Timing, Test
+    // Stack of Sections: Editor, Description, Test
     // ========================================================================
     m_editorStack = new QStackedWidget(this);
     m_editorStack->addWidget(createEditorPage());
     m_editorStack->addWidget(createDescriptionPage());
-    m_editorStack->addWidget(createPlaceholderPage(
-        QStringLiteral("Раздел «Тайминг»"),
-        QStringLiteral("Раздел «Тайминг» будет доступен в будущем")
-    ));
-    m_editorStack->addWidget(createPlaceholderPage(
-        QStringLiteral("Раздел «Тестирование»"),
-        QStringLiteral("Раздел «Тестирование» будет доступен в будущем")
-    ));
+    m_editorStack->addWidget(createTestPage());
 
     rootLayout->addWidget(m_editorStack, 1);
 }
@@ -850,7 +911,90 @@ QWidget* BeatmapEditorWidget::createEditorPage()
     ));
     rightLayout->addWidget(propTitle);
 
-    // Section 1: Quantization Grid
+    // Секция 1: Параметры трека (BPM, Offset, Длительность + Авто)
+    auto *timingSec = new QLabel(QStringLiteral("ПАРАМЕТРЫ ТРЕКА"), scrollContent);
+    timingSec->setStyleSheet(Theme::cardHeaderStyle());
+    rightLayout->addWidget(timingSec);
+
+    auto *tempoRow = new QHBoxLayout();
+    tempoRow->setSpacing(8);
+
+    auto *bpmCol = new QVBoxLayout();
+    bpmCol->setSpacing(3);
+    auto *bpmLbl = new QLabel(QStringLiteral("Темп (BPM):"), scrollContent);
+    bpmLbl->setStyleSheet(Theme::secondaryLabelStyle());
+    m_sideBpmSpin = new QDoubleSpinBox(scrollContent);
+    m_sideBpmSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_sideBpmSpin->setRange(30.0, 1999.0);
+    m_sideBpmSpin->setValue(120.0);
+    m_sideBpmSpin->setSingleStep(1.0);
+    m_sideBpmSpin->setAlignment(Qt::AlignCenter);
+    m_sideBpmSpin->setStyleSheet(Theme::spinBoxStyle());
+    connect(m_sideBpmSpin, &QDoubleSpinBox::valueChanged, this, &BeatmapEditorWidget::handleBpmChanged);
+    bpmCol->addWidget(bpmLbl);
+    bpmCol->addWidget(m_sideBpmSpin);
+    tempoRow->addLayout(bpmCol, 1);
+
+    auto *offsetCol = new QVBoxLayout();
+    offsetCol->setSpacing(3);
+    auto *offsetLbl = new QLabel(QStringLiteral("Смещение (Offset, мс):"), scrollContent);
+    offsetLbl->setStyleSheet(Theme::secondaryLabelStyle());
+    m_sideOffsetSpin = new QSpinBox(scrollContent);
+    m_sideOffsetSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_sideOffsetSpin->setRange(-5000, 5000);
+    m_sideOffsetSpin->setValue(0);
+    m_sideOffsetSpin->setAlignment(Qt::AlignCenter);
+    m_sideOffsetSpin->setStyleSheet(Theme::spinBoxStyle());
+    connect(m_sideOffsetSpin, &QSpinBox::valueChanged, this, &BeatmapEditorWidget::handleOffsetChanged);
+    offsetCol->addWidget(offsetLbl);
+    offsetCol->addWidget(m_sideOffsetSpin);
+    tempoRow->addLayout(offsetCol, 1);
+
+    rightLayout->addLayout(tempoRow);
+
+    auto *durCol = new QVBoxLayout();
+    durCol->setSpacing(3);
+    auto *timingDurLbl = new QLabel(QStringLiteral("Длительность карты (сек):"), scrollContent);
+    timingDurLbl->setStyleSheet(Theme::secondaryLabelStyle());
+    durCol->addWidget(timingDurLbl);
+
+    auto *durControlRow = new QHBoxLayout();
+    durControlRow->setSpacing(8);
+
+    m_sideDurationSpin = new QSpinBox(scrollContent);
+    m_sideDurationSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_sideDurationSpin->setRange(5, 3600);
+    m_sideDurationSpin->setValue(m_totalDurationMs / 1000);
+    m_sideDurationSpin->setAlignment(Qt::AlignCenter);
+    m_sideDurationSpin->setStyleSheet(Theme::spinBoxStyle());
+    m_sideDurationSpin->setToolTip(QStringLiteral("Общая длительность карты. Автоматически рассчитывается по треку и нотам, но может быть изменена вручную."));
+    connect(m_sideDurationSpin, &QSpinBox::editingFinished, this, [this]() {
+        m_isDurationManuallyEdited = true;
+        setMapDuration(m_sideDurationSpin->value() * 1000);
+    });
+    durControlRow->addWidget(m_sideDurationSpin, 1);
+
+    m_sideAutoDurationBtn = new QPushButton(QStringLiteral("Авто"), scrollContent);
+    m_sideAutoDurationBtn->setFocusPolicy(Qt::NoFocus);
+    m_sideAutoDurationBtn->setCursor(Qt::PointingHandCursor);
+    m_sideAutoDurationBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    m_sideAutoDurationBtn->setMinimumSize(60, 30);
+    m_sideAutoDurationBtn->setToolTip(QStringLiteral("Автоматически рассчитать длительность по аудиофайлу и последней ноте"));
+    connect(m_sideAutoDurationBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        recalculateMapDuration(m_audioDurationMs);
+    });
+    durControlRow->addWidget(m_sideAutoDurationBtn);
+
+    durCol->addLayout(durControlRow);
+    rightLayout->addLayout(durCol);
+
+    auto *sepTiming = new QFrame(scrollContent);
+    sepTiming->setFrameShape(QFrame::HLine);
+    sepTiming->setStyleSheet(QStringLiteral("background: #5a388f; max-height: 1px;"));
+    rightLayout->addWidget(sepTiming);
+
+    // Секция 2: Сетка квантования
     auto *quantSec = new QLabel(QStringLiteral("СЕТКА КВАНТОВАНИЯ"), scrollContent);
     quantSec->setStyleSheet(Theme::cardHeaderStyle());
     rightLayout->addWidget(quantSec);
@@ -924,6 +1068,30 @@ QWidget* BeatmapEditorWidget::createEditorPage()
     m_selDeleteBtn->setEnabled(false);
     connect(m_selDeleteBtn, &QPushButton::clicked, this, &BeatmapEditorWidget::handleDeleteSelection);
     rightLayout->addWidget(m_selDeleteBtn);
+
+    // Section: Playback / Audio Options
+    auto *sepHit = new QFrame(scrollContent);
+    sepHit->setFrameShape(QFrame::HLine);
+    sepHit->setStyleSheet(QStringLiteral("background: #5a388f; max-height: 1px;"));
+    rightLayout->addWidget(sepHit);
+
+    auto *playSec = new QLabel(QStringLiteral("ВОСПРОИЗВЕДЕНИЕ"), scrollContent);
+    playSec->setStyleSheet(Theme::cardHeaderStyle());
+    rightLayout->addWidget(playSec);
+
+    m_playHitsoundsCheckBox = new QCheckBox(QStringLiteral("Звук попадания по нотам"), scrollContent);
+    m_playHitsoundsCheckBox->setStyleSheet(Theme::checkBoxStyle());
+    m_playHitsoundsCheckBox->setCursor(Qt::PointingHandCursor);
+    m_playHitsoundsCheckBox->setChecked(SettingsManager::instance().editorHitsoundsEnabled());
+    connect(m_playHitsoundsCheckBox, &QCheckBox::toggled, this, [](bool checked) {
+        SettingsManager::instance().setEditorHitsoundsEnabled(checked);
+    });
+    connect(&SettingsManager::instance(), &SettingsManager::editorHitsoundsEnabledChanged, this, [this](bool enabled) {
+        if (m_playHitsoundsCheckBox && m_playHitsoundsCheckBox->isChecked() != enabled) {
+            m_playHitsoundsCheckBox->setChecked(enabled);
+        }
+    });
+    rightLayout->addWidget(m_playHitsoundsCheckBox);
 
     // Section 3: Map Statistics
     auto *sep3 = new QFrame(scrollContent);
@@ -1011,7 +1179,7 @@ QWidget* BeatmapEditorWidget::createDescriptionPage()
     m_descCoverPreview->setFixedSize(200, 200);
     m_descCoverPreview->setAlignment(Qt::AlignCenter);
     m_descCoverPreview->setStyleSheet(QStringLiteral(
-        "border: 2px solid #7d44cf; border-radius: 12px; background: rgba(20, 14, 34, 180);"
+        "border: none; background: transparent;"
     ));
     auto *coverPreviewRow = new QHBoxLayout();
     coverPreviewRow->setAlignment(Qt::AlignCenter);
@@ -1052,95 +1220,6 @@ QWidget* BeatmapEditorWidget::createDescriptionPage()
     m_descAudioPathLabel->setStyleSheet(Theme::secondaryLabelStyle());
     m_descAudioPathLabel->setWordWrap(true);
     leftLayout->addWidget(m_descAudioPathLabel);
-
-    auto *dimSep = new QFrame(leftCard);
-    dimSep->setFrameShape(QFrame::HLine);
-    dimSep->setStyleSheet(QStringLiteral("background: #5a388f; max-height: 1px;"));
-    leftLayout->addWidget(dimSep);
-
-    auto *visualHeading = new QLabel(QStringLiteral("ВИЗУАЛЬНЫЕ НАСТРОЙКИ ФОНА"), leftCard);
-    visualHeading->setStyleSheet(Theme::cardHeaderStyle());
-    leftLayout->addWidget(visualHeading);
-
-    // 1. Background Dim Slider
-    auto *dimLbl = new QLabel(QStringLiteral("Затемнение фона (0% - 100%):"), leftCard);
-    dimLbl->setStyleSheet(Theme::secondaryLabelStyle());
-    leftLayout->addWidget(dimLbl);
-
-    auto *dimRow = new QHBoxLayout();
-    m_descBgDimSlider = new ClickableSlider(Qt::Horizontal, leftCard);
-    m_descBgDimSlider->setRange(0, 100);
-    m_descBgDimSlider->setValue(m_backgroundDimPercent);
-    m_descBgDimSlider->setStyleSheet(Theme::sliderStyle());
-    m_descBgDimSlider->setToolTip(QStringLiteral("0% — яркий оригинальный фон, 100% — полностью черный фон"));
-    connect(m_descBgDimSlider, &QSlider::valueChanged, this, &BeatmapEditorWidget::handleBgDimSliderChanged);
-
-    m_descBgDimValLabel = new QLabel(QStringLiteral("%1%").arg(m_backgroundDimPercent), leftCard);
-    m_descBgDimValLabel->setStyleSheet(QStringLiteral("color: #bb9af7; font-weight: bold; min-width: 42px; background: transparent; border: none;"));
-    m_descBgDimValLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    dimRow->addWidget(m_descBgDimSlider, 1);
-    dimRow->addWidget(m_descBgDimValLabel);
-    leftLayout->addLayout(dimRow);
-
-    // 2. Background Blur Slider
-    auto *blurLbl = new QLabel(QStringLiteral("Размытие фона (0 - 20 px):"), leftCard);
-    blurLbl->setStyleSheet(Theme::secondaryLabelStyle());
-    leftLayout->addWidget(blurLbl);
-
-    auto *blurRow = new QHBoxLayout();
-    m_descBgBlurSlider = new ClickableSlider(Qt::Horizontal, leftCard);
-    m_descBgBlurSlider->setRange(0, 20);
-    m_descBgBlurSlider->setValue(m_backgroundBlurRadius);
-    m_descBgBlurSlider->setStyleSheet(Theme::sliderStyle());
-    m_descBgBlurSlider->setToolTip(QStringLiteral("Размывает мелкие детали обложки для максимальной читаемости нот и звуковой волны"));
-    connect(m_descBgBlurSlider, &QSlider::valueChanged, this, &BeatmapEditorWidget::handleBgBlurSliderChanged);
-
-    m_descBgBlurValLabel = new QLabel(QStringLiteral("%1 px").arg(m_backgroundBlurRadius), leftCard);
-    m_descBgBlurValLabel->setStyleSheet(QStringLiteral("color: #bb9af7; font-weight: bold; min-width: 42px; background: transparent; border: none;"));
-    m_descBgBlurValLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    blurRow->addWidget(m_descBgBlurSlider, 1);
-    blurRow->addWidget(m_descBgBlurValLabel);
-    leftLayout->addLayout(blurRow);
-
-    // 3. Background Desaturation Slider
-    auto *desatLbl = new QLabel(QStringLiteral("Приглушение насыщенности (0% - 100%):"), leftCard);
-    desatLbl->setStyleSheet(Theme::secondaryLabelStyle());
-    leftLayout->addWidget(desatLbl);
-
-    auto *desatRow = new QHBoxLayout();
-    m_descBgDesatSlider = new ClickableSlider(Qt::Horizontal, leftCard);
-    m_descBgDesatSlider->setRange(0, 100);
-    m_descBgDesatSlider->setValue(m_desaturationPercent);
-    m_descBgDesatSlider->setStyleSheet(Theme::sliderStyle());
-    m_descBgDesatSlider->setToolTip(QStringLiteral("Уменьшает цветность ярких фонов, чтобы они не перебивали фиолетовые и золотые акценты"));
-    connect(m_descBgDesatSlider, &QSlider::valueChanged, this, &BeatmapEditorWidget::handleBgDesatSliderChanged);
-
-    m_descBgDesatValLabel = new QLabel(QStringLiteral("%1%").arg(m_desaturationPercent), leftCard);
-    m_descBgDesatValLabel->setStyleSheet(QStringLiteral("color: #bb9af7; font-weight: bold; min-width: 42px; background: transparent; border: none;"));
-    m_descBgDesatValLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    desatRow->addWidget(m_descBgDesatSlider, 1);
-    desatRow->addWidget(m_descBgDesatValLabel);
-    leftLayout->addLayout(desatRow);
-
-    // 4. Vignette Slider
-    auto *vigLbl = new QLabel(QStringLiteral("Виньетка по краям (0% - 100%):"), leftCard);
-    vigLbl->setStyleSheet(Theme::secondaryLabelStyle());
-    leftLayout->addWidget(vigLbl);
-
-    auto *vigRow = new QHBoxLayout();
-    m_descBgVignetteSlider = new ClickableSlider(Qt::Horizontal, leftCard);
-    m_descBgVignetteSlider->setRange(0, 100);
-    m_descBgVignetteSlider->setValue(m_vignettePercent);
-    m_descBgVignetteSlider->setStyleSheet(Theme::sliderStyle());
-    m_descBgVignetteSlider->setToolTip(QStringLiteral("Мягкое затемнение по краям и углам экрана для фокусировки внимания на нотах"));
-    connect(m_descBgVignetteSlider, &QSlider::valueChanged, this, &BeatmapEditorWidget::handleBgVignetteSliderChanged);
-
-    m_descBgVignetteValLabel = new QLabel(QStringLiteral("%1%").arg(m_vignettePercent), leftCard);
-    m_descBgVignetteValLabel->setStyleSheet(QStringLiteral("color: #bb9af7; font-weight: bold; min-width: 42px; background: transparent; border: none;"));
-    m_descBgVignetteValLabel->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    vigRow->addWidget(m_descBgVignetteSlider, 1);
-    vigRow->addWidget(m_descBgVignetteValLabel);
-    leftLayout->addLayout(vigRow);
 
     cardsRow->addWidget(leftCard);
 
@@ -1206,7 +1285,7 @@ QWidget* BeatmapEditorWidget::createDescriptionPage()
     bpmLbl->setStyleSheet(Theme::secondaryLabelStyle());
     m_metaBpmSpin = new QDoubleSpinBox(rightCard);
     m_metaBpmSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
-    m_metaBpmSpin->setRange(30.0, 300.0);
+    m_metaBpmSpin->setRange(30.0, 1999.0);
     m_metaBpmSpin->setValue(120.0);
     m_metaBpmSpin->setSingleStep(1.0);
     m_metaBpmSpin->setAlignment(Qt::AlignCenter);
@@ -1268,6 +1347,101 @@ QWidget* BeatmapEditorWidget::createDescriptionPage()
 
     durCol->addLayout(durControlRow);
     formLayout->addLayout(durCol);
+
+    // Gameplay & Preview Section
+    auto *previewLbl = new QLabel(QStringLiteral("Отметка предпрослушивания (Preview Time):"), rightCard);
+    previewLbl->setStyleSheet(Theme::secondaryLabelStyle());
+    m_metaPreviewTimeSpin = new QSpinBox(rightCard);
+    m_metaPreviewTimeSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_metaPreviewTimeSpin->setRange(0, 3600000);
+    m_metaPreviewTimeSpin->setSuffix(QStringLiteral(" мс"));
+    m_metaPreviewTimeSpin->setSingleStep(1000);
+    m_metaPreviewTimeSpin->setValue(0);
+    m_metaPreviewTimeSpin->setAlignment(Qt::AlignCenter);
+    m_metaPreviewTimeSpin->setStyleSheet(Theme::spinBoxStyle());
+    m_metaPreviewTimeSpin->setToolTip(QStringLiteral("Временная метка старта фрагмента предпрослушивания в меню выбора карт (в миллисекундах)"));
+    connect(m_metaPreviewTimeSpin, QOverload<int>::of(&QSpinBox::valueChanged), this, [this](int val) {
+        m_currentBeatmap.meta.previewTimeMs = val;
+        m_isMetadataModified = true;
+    });
+    formLayout->addWidget(previewLbl);
+    formLayout->addWidget(m_metaPreviewTimeSpin);
+
+    // Scroll Speed & HP Drain Multipliers Row
+    auto *gameplayRow = new QHBoxLayout();
+    gameplayRow->setSpacing(14);
+
+    auto *speedCol = new QVBoxLayout();
+    auto *speedLbl = new QLabel(QStringLiteral("Скорость прокрутки:"), rightCard);
+    speedLbl->setStyleSheet(Theme::secondaryLabelStyle());
+    m_metaScrollSpeedSpin = new QDoubleSpinBox(rightCard);
+    m_metaScrollSpeedSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_metaScrollSpeedSpin->setRange(0.5, 3.0);
+    m_metaScrollSpeedSpin->setSingleStep(0.1);
+    m_metaScrollSpeedSpin->setDecimals(1);
+    m_metaScrollSpeedSpin->setValue(1.0);
+    m_metaScrollSpeedSpin->setAlignment(Qt::AlignCenter);
+    m_metaScrollSpeedSpin->setStyleSheet(Theme::spinBoxStyle());
+    m_metaScrollSpeedSpin->setToolTip(QStringLiteral("Множитель скорости движения нот по дорожке (от 0.5 до 3.0, по умолчанию 1.0)"));
+    connect(m_metaScrollSpeedSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double val) {
+        m_currentBeatmap.gameplay.scrollSpeed = val;
+        m_isMetadataModified = true;
+    });
+    speedCol->addWidget(speedLbl);
+    auto *speedInputRow = new QHBoxLayout();
+    speedInputRow->setSpacing(8);
+    speedInputRow->addWidget(m_metaScrollSpeedSpin, 1);
+    auto *resetSpeedBtn = new QPushButton(QStringLiteral("↺"), rightCard);
+    resetSpeedBtn->setFixedSize(36, 36);
+    resetSpeedBtn->setCursor(Qt::PointingHandCursor);
+    resetSpeedBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    resetSpeedBtn->setToolTip(QStringLiteral("Сбросить до стандартной скорости (1.0)"));
+    connect(resetSpeedBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        if (m_metaScrollSpeedSpin) {
+            m_metaScrollSpeedSpin->setValue(1.0);
+        }
+    });
+    speedInputRow->addWidget(resetSpeedBtn);
+    speedCol->addLayout(speedInputRow);
+    gameplayRow->addLayout(speedCol, 1);
+
+    auto *hpCol = new QVBoxLayout();
+    auto *hpLbl = new QLabel(QStringLiteral("Расход здоровья (HP Drain):"), rightCard);
+    hpLbl->setStyleSheet(Theme::secondaryLabelStyle());
+    m_metaHpDrainSpin = new QDoubleSpinBox(rightCard);
+    m_metaHpDrainSpin->setButtonSymbols(QAbstractSpinBox::NoButtons);
+    m_metaHpDrainSpin->setRange(0.1, 5.0);
+    m_metaHpDrainSpin->setSingleStep(0.1);
+    m_metaHpDrainSpin->setDecimals(1);
+    m_metaHpDrainSpin->setValue(1.0);
+    m_metaHpDrainSpin->setAlignment(Qt::AlignCenter);
+    m_metaHpDrainSpin->setStyleSheet(Theme::spinBoxStyle());
+    m_metaHpDrainSpin->setToolTip(QStringLiteral("Множитель расхода здоровья при промахах (по умолчанию 1.0)"));
+    connect(m_metaHpDrainSpin, QOverload<double>::of(&QDoubleSpinBox::valueChanged), this, [this](double val) {
+        m_currentBeatmap.gameplay.hpDrainRate = val;
+        m_isMetadataModified = true;
+    });
+    hpCol->addWidget(hpLbl);
+    auto *hpInputRow = new QHBoxLayout();
+    hpInputRow->setSpacing(8);
+    hpInputRow->addWidget(m_metaHpDrainSpin, 1);
+    auto *resetHpBtn = new QPushButton(QStringLiteral("↺"), rightCard);
+    resetHpBtn->setFixedSize(36, 36);
+    resetHpBtn->setCursor(Qt::PointingHandCursor);
+    resetHpBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    resetHpBtn->setToolTip(QStringLiteral("Сбросить до стандартного расхода (1.0)"));
+    connect(resetHpBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        if (m_metaHpDrainSpin) {
+            m_metaHpDrainSpin->setValue(1.0);
+        }
+    });
+    hpInputRow->addWidget(resetHpBtn);
+    hpCol->addLayout(hpInputRow);
+    gameplayRow->addLayout(hpCol, 1);
+
+    formLayout->addLayout(gameplayRow);
     formLayout->addStretch(1);
 
     cardsRow->addWidget(rightCard);
@@ -1318,6 +1492,374 @@ QWidget* BeatmapEditorWidget::createPlaceholderPage(const QString &title, const 
     return page;
 }
 
+QWidget* BeatmapEditorWidget::createTestPage()
+{
+    auto *page = new QWidget(this);
+    m_testRootLayout = new QVBoxLayout(page);
+    m_testRootLayout->setContentsMargins(0, 0, 0, 0);
+    m_testRootLayout->setSpacing(10);
+    auto *rootLayout = m_testRootLayout;
+
+    // Верхняя панель управления тестом
+    m_testControlBar = new QFrame(page);
+    m_testControlBar->setStyleSheet(Theme::editorCardStyle());
+    m_testControlBar->setFixedHeight(52);
+    auto *controlBar = m_testControlBar;
+
+    auto *barLayout = new QHBoxLayout(controlBar);
+    barLayout->setContentsMargins(14, 6, 14, 6);
+    barLayout->setSpacing(10);
+
+    m_testStartBeginningBtn = new QPushButton(QStringLiteral("С начала"), controlBar);
+    m_testStartBeginningBtn->setFocusPolicy(Qt::NoFocus);
+    m_testStartBeginningBtn->setCursor(Qt::PointingHandCursor);
+    m_testStartBeginningBtn->setStyleSheet(Theme::primaryButtonStyle());
+    m_testStartBeginningBtn->setFixedHeight(34);
+    connect(m_testStartBeginningBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        startTestSession(0);
+    });
+    barLayout->addWidget(m_testStartBeginningBtn);
+
+    m_testStartCursorBtn = new QPushButton(QStringLiteral("С курсора"), controlBar);
+    m_testStartCursorBtn->setFocusPolicy(Qt::NoFocus);
+    m_testStartCursorBtn->setCursor(Qt::PointingHandCursor);
+    m_testStartCursorBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    m_testStartCursorBtn->setFixedHeight(34);
+    connect(m_testStartCursorBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        startTestSession(static_cast<qint64>(qMax(0.0, m_currentChartTimeMs)));
+    });
+    barLayout->addWidget(m_testStartCursorBtn);
+
+    m_testStopBtn = new QPushButton(QStringLiteral("Стоп"), controlBar);
+    m_testStopBtn->setFocusPolicy(Qt::NoFocus);
+    m_testStopBtn->setCursor(Qt::PointingHandCursor);
+    m_testStopBtn->setStyleSheet(Theme::dangerButtonStyle());
+    m_testStopBtn->setFixedHeight(34);
+    m_testStopBtn->setEnabled(false);
+    connect(m_testStopBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        stopTestSession();
+    });
+    barLayout->addWidget(m_testStopBtn);
+
+    m_testNoFailCheck = new QCheckBox(QStringLiteral("Без поражения"), controlBar);
+    m_testNoFailCheck->setFocusPolicy(Qt::NoFocus);
+    m_testNoFailCheck->setCursor(Qt::PointingHandCursor);
+    m_testNoFailCheck->setStyleSheet(Theme::checkBoxStyle());
+    m_testNoFailCheck->setChecked(true);
+    connect(m_testNoFailCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        AudioManager::instance().playClickSound();
+        if (m_testGameplayWidget) {
+            m_testGameplayWidget->setNoFailMode(checked);
+            if (m_testStack && m_testStack->currentIndex() == 1) {
+                m_testGameplayWidget->setFocus();
+            }
+        }
+    });
+    barLayout->addWidget(m_testNoFailCheck);
+
+    m_testAutoPlayCheck = new QCheckBox(QStringLiteral("Автоплей"), controlBar);
+    m_testAutoPlayCheck->setFocusPolicy(Qt::NoFocus);
+    m_testAutoPlayCheck->setCursor(Qt::PointingHandCursor);
+    m_testAutoPlayCheck->setStyleSheet(Theme::checkBoxStyle());
+    m_testAutoPlayCheck->setChecked(false);
+    connect(m_testAutoPlayCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        AudioManager::instance().playClickSound();
+        if (m_testGameplayWidget) {
+            m_testGameplayWidget->setAutoPlayMode(checked);
+            if (m_testStack && m_testStack->currentIndex() == 1) {
+                m_testGameplayWidget->setFocus();
+            }
+        }
+    });
+    barLayout->addWidget(m_testAutoPlayCheck);
+
+    m_testFullscreenCheck = new QCheckBox(QStringLiteral("На весь экран"), controlBar);
+    m_testFullscreenCheck->setFocusPolicy(Qt::NoFocus);
+    m_testFullscreenCheck->setCursor(Qt::PointingHandCursor);
+    m_testFullscreenCheck->setStyleSheet(Theme::checkBoxStyle());
+    m_testFullscreenCheck->setChecked(false);
+    connect(m_testFullscreenCheck, &QCheckBox::toggled, this, [this](bool checked) {
+        AudioManager::instance().playClickSound();
+        if (m_testStack && m_testStack->currentIndex() == 1) {
+            setTestFullscreenActive(checked);
+            if (m_testGameplayWidget) {
+                m_testGameplayWidget->setFocus();
+            }
+        }
+    });
+    barLayout->addWidget(m_testFullscreenCheck);
+
+    barLayout->addStretch(1);
+
+    m_testStatusLabel = new QLabel(QStringLiteral("Готово к тесту"), controlBar);
+    m_testStatusLabel->setStyleSheet(Theme::secondaryLabelStyle());
+    barLayout->addWidget(m_testStatusLabel);
+
+    rootLayout->addWidget(controlBar);
+
+    // Стек: экран готовности / результатов (0) и игровой процесс (1)
+    m_testStack = new QStackedWidget(page);
+
+    auto *idlePage = new QWidget(m_testStack);
+    auto *idleLayout = new QVBoxLayout(idlePage);
+    idleLayout->setContentsMargins(0, 0, 0, 0);
+    idleLayout->setSpacing(16);
+    idleLayout->setAlignment(Qt::AlignTop);
+
+    // Мини-версия таймлайна редактора для просмотра нот и выбора позиции курсора
+    auto *scrubberCard = new QFrame(idlePage);
+    scrubberCard->setStyleSheet(Theme::editorCardStyle());
+    auto *scrubberLayout = new QVBoxLayout(scrubberCard);
+    scrubberLayout->setContentsMargins(8, 8, 8, 8);
+    scrubberLayout->setSpacing(4);
+
+    m_testTimelineCanvas = new EditorTimelineCanvas(scrubberCard);
+    m_testTimelineCanvas->setReadOnly(true);
+    m_testTimelineCanvas->setFixedHeight(130);
+    m_testTimelineCanvas->setFocusPolicy(Qt::NoFocus);
+    connect(m_testTimelineCanvas, &EditorTimelineCanvas::seekRequested, this, [this](int targetMs) {
+        handleSeekRequested(targetMs);
+        if (m_testTimelineCanvas) {
+            m_testTimelineCanvas->setCurrentTime(m_currentChartTimeMs);
+        }
+        if (m_testStartCursorBtn) {
+            m_testStartCursorBtn->setText(QStringLiteral("С курсора (%1)")
+                .arg(formatMsToTime(static_cast<int>(qMax(0.0, m_currentChartTimeMs)))));
+        }
+    });
+    scrubberLayout->addWidget(m_testTimelineCanvas);
+    idleLayout->addWidget(scrubberCard);
+
+    idleLayout->addStretch(1);
+
+    auto *idleCard = new QFrame(idlePage);
+    idleCard->setStyleSheet(Theme::editorCardStyle());
+    idleCard->setFixedWidth(560);
+
+    auto *cardLayout = new QVBoxLayout(idleCard);
+    cardLayout->setContentsMargins(28, 26, 28, 26);
+    cardLayout->setSpacing(14);
+    cardLayout->setAlignment(Qt::AlignCenter);
+
+    auto *titleLbl = new QLabel(QStringLiteral("Тестирование карты"), idleCard);
+    titleLbl->setStyleSheet(Theme::cardHeaderStyle());
+    titleLbl->setAlignment(Qt::AlignCenter);
+    cardLayout->addWidget(titleLbl);
+
+    m_testMapInfoLabel = new QLabel(idleCard);
+    m_testMapInfoLabel->setStyleSheet(Theme::secondaryLabelStyle());
+    m_testMapInfoLabel->setAlignment(Qt::AlignCenter);
+    m_testMapInfoLabel->setWordWrap(true);
+    cardLayout->addWidget(m_testMapInfoLabel);
+
+    m_testLastResultLabel = new QLabel(idleCard);
+    m_testLastResultLabel->setStyleSheet(Theme::accentLabelStyle());
+    m_testLastResultLabel->setAlignment(Qt::AlignCenter);
+    m_testLastResultLabel->setWordWrap(true);
+    m_testLastResultLabel->setVisible(false);
+    cardLayout->addWidget(m_testLastResultLabel);
+
+    m_testKeysHintLabel = new QLabel(idleCard);
+    m_testKeysHintLabel->setStyleSheet(Theme::secondaryLabelStyle());
+    m_testKeysHintLabel->setAlignment(Qt::AlignCenter);
+    cardLayout->addWidget(m_testKeysHintLabel);
+
+    auto *actionsRow = new QHBoxLayout();
+    actionsRow->setSpacing(12);
+    actionsRow->setAlignment(Qt::AlignCenter);
+
+    auto *centerStartBtn = new QPushButton(QStringLiteral("Запустить с начала"), idleCard);
+    centerStartBtn->setFocusPolicy(Qt::NoFocus);
+    centerStartBtn->setCursor(Qt::PointingHandCursor);
+    centerStartBtn->setStyleSheet(Theme::primaryButtonStyle());
+    centerStartBtn->setFixedSize(190, 38);
+    connect(centerStartBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        startTestSession(0);
+    });
+    actionsRow->addWidget(centerStartBtn);
+
+    auto *centerCursorBtn = new QPushButton(QStringLiteral("Запустить с курсора"), idleCard);
+    centerCursorBtn->setFocusPolicy(Qt::NoFocus);
+    centerCursorBtn->setCursor(Qt::PointingHandCursor);
+    centerCursorBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    centerCursorBtn->setFixedSize(190, 38);
+    connect(centerCursorBtn, &QPushButton::clicked, this, [this]() {
+        AudioManager::instance().playClickSound();
+        startTestSession(static_cast<qint64>(qMax(0.0, m_currentChartTimeMs)));
+    });
+    actionsRow->addWidget(centerCursorBtn);
+
+    cardLayout->addLayout(actionsRow);
+    idleLayout->addWidget(idleCard, 0, Qt::AlignHCenter);
+    idleLayout->addStretch(1);
+    m_testStack->addWidget(idlePage);
+
+    m_testGameplayWidget = new GameplayWidget(m_testStack);
+    connect(m_testGameplayWidget, &GameplayWidget::gameplayFinished,
+            this, &BeatmapEditorWidget::handleTestFinished);
+    connect(m_testGameplayWidget, &GameplayWidget::exitRequested, this, [this]() {
+        stopTestSession();
+    });
+    m_testStack->addWidget(m_testGameplayWidget);
+
+    rootLayout->addWidget(m_testStack, 1);
+    updateTestIdleSummary();
+    return page;
+}
+
+void BeatmapEditorWidget::updateTestIdleSummary()
+{
+    if (m_testMapInfoLabel) {
+        const QString title = m_currentBeatmap.meta.title.trimmed().isEmpty()
+            ? QStringLiteral("Без названия")
+            : m_currentBeatmap.meta.title;
+        m_testMapInfoLabel->setText(
+            QStringLiteral("%1 (%2)  |  Нот: %3  |  Скорость: %4x  |  HP Drain: %5x")
+                .arg(title, m_currentBeatmap.meta.difficultyName)
+                .arg(m_currentBeatmap.notes.size())
+                .arg(m_currentBeatmap.gameplay.scrollSpeed, 0, 'f', 1)
+                .arg(m_currentBeatmap.gameplay.hpDrainRate, 0, 'f', 1));
+    }
+    if (m_testStartCursorBtn) {
+        m_testStartCursorBtn->setText(QStringLiteral("С курсора (%1)")
+            .arg(formatMsToTime(static_cast<int>(qMax(0.0, m_currentChartTimeMs)))));
+    }
+    if (m_testKeysHintLabel) {
+        const QString prim = SettingsManager::keyToString(SettingsManager::instance().primaryKey());
+        const QString sec = SettingsManager::keyToString(SettingsManager::instance().secondaryKey());
+        m_testKeysHintLabel->setText(
+            QStringLiteral("Клавиши: %1 / %2   |   Пауза / Выход: Esc   |   Полный экран: F11").arg(prim, sec));
+    }
+    if (m_testTimelineCanvas) {
+        m_testTimelineCanvas->setNotes(m_currentBeatmap.notes);
+        m_testTimelineCanvas->setBpm(m_currentBeatmap.meta.bpm);
+        m_testTimelineCanvas->setAudioOffset(m_currentBeatmap.meta.audioOffset);
+        m_testTimelineCanvas->setQuantDivisor(m_timelineCanvas ? m_timelineCanvas->quantDivisor() : 4);
+        m_testTimelineCanvas->setTotalDuration(m_totalDurationMs);
+        m_testTimelineCanvas->setWaveform(m_waveform);
+        m_testTimelineCanvas->setCurrentTime(m_currentChartTimeMs);
+        if (m_timelineCanvas) {
+            m_testTimelineCanvas->setScrollTimePrecise(m_timelineCanvas->scrollTimePrecise());
+        }
+    }
+}
+
+void BeatmapEditorWidget::setTestFullscreenActive(bool active)
+{
+    m_isTestFullscreenActive = active;
+    if (m_headerContainer) {
+        m_headerContainer->setVisible(!active);
+    }
+    if (m_testControlBar) {
+        m_testControlBar->setVisible(!active);
+    }
+    if (m_rootLayout) {
+        if (active) {
+            m_rootLayout->setContentsMargins(0, 0, 0, 0);
+            m_rootLayout->setSpacing(0);
+        } else {
+            m_rootLayout->setContentsMargins(12, 10, 12, 12);
+            m_rootLayout->setSpacing(8);
+        }
+    }
+    if (m_testRootLayout) {
+        m_testRootLayout->setSpacing(active ? 0 : 10);
+    }
+}
+
+void BeatmapEditorWidget::startTestSession(qint64 startTimeMs)
+{
+    if (!m_testGameplayWidget || !m_testStack) {
+        return;
+    }
+
+    if (m_currentBeatmap.notes.isEmpty()) {
+        if (m_testStatusLabel) {
+            m_testStatusLabel->setText(QStringLiteral("Добавьте хотя бы одну ноту для теста"));
+        }
+        return;
+    }
+
+    if (isPlaybackActive()) {
+        pausePlayback();
+    }
+
+    Beatmap testMap = m_currentBeatmap;
+    if (!m_sourceAudioPath.isEmpty()) {
+        testMap.extractedAudioPath = m_sourceAudioPath;
+    }
+
+    const bool noFail = m_testNoFailCheck ? m_testNoFailCheck->isChecked() : true;
+    const bool autoPlay = m_testAutoPlayCheck ? m_testAutoPlayCheck->isChecked() : false;
+    const bool fullscreenTest = m_testFullscreenCheck ? m_testFullscreenCheck->isChecked() : false;
+
+    m_testStack->setCurrentIndex(1);
+    setTestFullscreenActive(fullscreenTest);
+    if (m_testStopBtn) {
+        m_testStopBtn->setEnabled(true);
+    }
+    if (m_testStatusLabel) {
+        m_testStatusLabel->setText(startTimeMs > 0
+            ? QStringLiteral("Тест с %1").arg(formatMsToTime(static_cast<int>(startTimeMs)))
+            : QStringLiteral("Тест с начала"));
+    }
+
+    m_testGameplayWidget->startMap(testMap, startTimeMs, noFail, autoPlay);
+    m_testGameplayWidget->setFocus();
+}
+
+void BeatmapEditorWidget::stopTestSession()
+{
+    setTestFullscreenActive(false);
+    if (m_testGameplayWidget) {
+        m_testGameplayWidget->stopGame();
+    }
+    if (m_testStack) {
+        m_testStack->setCurrentIndex(0);
+    }
+    if (m_testStopBtn) {
+        m_testStopBtn->setEnabled(false);
+    }
+    if (m_testStatusLabel) {
+        m_testStatusLabel->setText(QStringLiteral("Готово к тесту"));
+    }
+    updateTestIdleSummary();
+}
+
+void BeatmapEditorWidget::handleTestFinished(const GameResult &result)
+{
+    setTestFullscreenActive(false);
+    if (m_testGameplayWidget) {
+        m_testGameplayWidget->stopGame();
+    }
+    if (m_testStack) {
+        m_testStack->setCurrentIndex(0);
+    }
+    if (m_testStopBtn) {
+        m_testStopBtn->setEnabled(false);
+    }
+    if (m_testStatusLabel) {
+        m_testStatusLabel->setText(QStringLiteral("Тест завершен"));
+    }
+    if (m_testLastResultLabel) {
+        m_testLastResultLabel->setText(
+            QStringLiteral("Итог: %1  |  Точность: %2%  |  Макс. комбо: %3x\n300: %4   200: %5   100: %6   Промахи: %7")
+                .arg(result.rank)
+                .arg(result.accuracy, 0, 'f', 2)
+                .arg(result.maxCombo)
+                .arg(result.count300)
+                .arg(result.count200)
+                .arg(result.count100)
+                .arg(result.countMiss));
+        m_testLastResultLabel->setVisible(true);
+    }
+    updateTestIdleSummary();
+}
+
 void BeatmapEditorWidget::updateCoverPreview()
 {
     if (!m_descCoverPreview) return;
@@ -1332,13 +1874,13 @@ void BeatmapEditorWidget::updateCoverPreview()
     }
 
     if (!pix.isNull()) {
-        QPixmap scaled = pix.scaled(200, 200, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
-        int cx = (scaled.width() - 200) / 2;
-        int cy = (scaled.height() - 200) / 2;
-        QPixmap cropped = scaled.copy(cx, cy, 200, 200);
-        m_descCoverPreview->setPixmap(cropped);
+        m_descCoverPreview->setStyleSheet(QStringLiteral("border: none; background: transparent;"));
+        m_descCoverPreview->setPixmap(CoverManager::createRoundedThumbnail(pix, 200, 12));
     } else {
         m_descCoverPreview->clear();
+        m_descCoverPreview->setStyleSheet(QStringLiteral(
+            "border: 2px solid #7d44cf; border-radius: 12px; background: rgba(20, 14, 34, 180);"
+        ));
         m_descCoverPreview->setText(QStringLiteral("Нет обложки"));
     }
 }
@@ -1346,6 +1888,14 @@ void BeatmapEditorWidget::updateCoverPreview()
 void BeatmapEditorWidget::handleTabChanged(int index)
 {
     AudioManager::instance().playClickSound();
+    if (index != 2) {
+        stopTestSession();
+    } else {
+        if (isPlaybackActive()) {
+            pausePlayback();
+        }
+        updateTestIdleSummary();
+    }
     m_editorStack->setCurrentIndex(index);
     if (m_editorToolbar) {
         m_editorToolbar->setVisible(index == 0);
@@ -1369,43 +1919,6 @@ void BeatmapEditorWidget::updateStatusNotesCount()
     }
 }
 
-void BeatmapEditorWidget::handleBgDimSliderChanged(int value)
-{
-    m_backgroundDimPercent = qBound(0, value, 100);
-    if (m_descBgDimValLabel) {
-        m_descBgDimValLabel->setText(QStringLiteral("%1%").arg(m_backgroundDimPercent));
-    }
-    update();
-}
-
-void BeatmapEditorWidget::handleBgBlurSliderChanged(int value)
-{
-    m_backgroundBlurRadius = qBound(0, value, 20);
-    if (m_descBgBlurValLabel) {
-        m_descBgBlurValLabel->setText(QStringLiteral("%1 px").arg(m_backgroundBlurRadius));
-    }
-    updateCachedBackground();
-    update();
-}
-
-void BeatmapEditorWidget::handleBgDesatSliderChanged(int value)
-{
-    m_desaturationPercent = qBound(0, value, 100);
-    if (m_descBgDesatValLabel) {
-        m_descBgDesatValLabel->setText(QStringLiteral("%1%").arg(m_desaturationPercent));
-    }
-    updateCachedBackground();
-    update();
-}
-
-void BeatmapEditorWidget::handleBgVignetteSliderChanged(int value)
-{
-    m_vignettePercent = qBound(0, value, 100);
-    if (m_descBgVignetteValLabel) {
-        m_descBgVignetteValLabel->setText(QStringLiteral("%1%").arg(m_vignettePercent));
-    }
-    update();
-}
 bool BeatmapEditorWidget::isMetadataModified() const
 {
     if (m_currentBeatmap.meta.title != m_initialMeta.title) return true;
@@ -1414,6 +1927,9 @@ bool BeatmapEditorWidget::isMetadataModified() const
     if (m_currentBeatmap.meta.difficultyName != m_initialMeta.difficultyName) return true;
     if (qAbs(m_currentBeatmap.meta.bpm - m_initialMeta.bpm) > 0.001) return true;
     if (m_currentBeatmap.meta.audioOffset != m_initialMeta.audioOffset) return true;
+    if (m_currentBeatmap.meta.previewTimeMs != m_initialMeta.previewTimeMs) return true;
+    if (qAbs(m_currentBeatmap.gameplay.scrollSpeed - m_initialGameplay.scrollSpeed) > 0.001) return true;
+    if (qAbs(m_currentBeatmap.gameplay.hpDrainRate - m_initialGameplay.hpDrainRate) > 0.001) return true;
     if (m_sourceCoverPath != m_initialCoverPath) return true;
     if (m_sourceAudioPath != m_initialAudioPath) return true;
     if (m_isDurationManuallyEdited && m_initialDurationMs > 0 && m_totalDurationMs != m_initialDurationMs) return true;
@@ -1428,6 +1944,7 @@ bool BeatmapEditorWidget::hasUnsavedChanges() const
 bool BeatmapEditorWidget::maybeSaveAndExit()
 {
     if (!hasUnsavedChanges()) {
+        stopTestSession();
         emit backRequested();
         return true;
     }
@@ -1440,10 +1957,16 @@ bool BeatmapEditorWidget::maybeSaveAndExit()
                 QMessageBox::warning(this, QStringLiteral("Ошибка проверки структуры карты"), validationError);
                 return false;
             }
-            handleSaveMap();
-            emit backRequested();
-            return true;
+            bool saved = handleSaveMap();
+            if (saved) {
+                stopTestSession();
+                emit backRequested();
+                return true;
+            }
+            // Сохранение не удалось: остаемся в редакторе, предотвращая потерю изменений
+            return false;
         } else if (dialog.promptResult() == SavePromptDialog::Result::Discard) {
+            stopTestSession();
             emit backRequested();
             return true;
         }
@@ -1501,15 +2024,42 @@ void BeatmapEditorWidget::setMapDuration(int durationMs)
         m_metaDurationSpin->setValue(m_totalDurationMs / 1000);
         m_metaDurationSpin->blockSignals(false);
     }
+    if (m_sideDurationSpin) {
+        m_sideDurationSpin->blockSignals(true);
+        m_sideDurationSpin->setValue(m_totalDurationMs / 1000);
+        m_sideDurationSpin->blockSignals(false);
+    }
 
-    updateTimeDisplay(static_cast<int>(m_mediaPlayer->position()));
+    if (m_speedCombo) {
+        int idx = m_speedCombo->findData(1.0);
+        if (idx >= 0) {
+            m_speedCombo->blockSignals(true);
+            m_speedCombo->setCurrentIndex(idx);
+            m_speedCombo->blockSignals(false);
+        }
+    }
+    if (m_mediaPlayer) {
+        m_mediaPlayer->setPlaybackRate(1.0);
+    }
+
+    updateTimeDisplay(static_cast<int>(std::round(m_currentChartTimeMs)));
     updateStats();
     update();
 }
 
 void BeatmapEditorWidget::loadBeatmap(const Beatmap &beatmap, const QString &audioPath, const QString &coverPath)
 {
+    stopTestSession();
+    if (m_testLastResultLabel) {
+        m_testLastResultLabel->setVisible(false);
+    }
     stopPlayback();
+    if (m_mediaPlayer) {
+        m_mediaPlayer->setPosition(0);
+    }
+    m_clockBaseMs = 0;
+    m_lastMediaPos = -1;
+    m_lastReportedPlaybackMs = 0.0;
     if (m_tabEditorBtn) {
         m_tabEditorBtn->setChecked(true);
     }
@@ -1545,33 +2095,62 @@ void BeatmapEditorWidget::loadBeatmap(const Beatmap &beatmap, const QString &aud
     if (m_currentBeatmap.meta.bpm <= 0.0) {
         m_currentBeatmap.meta.bpm = 120.0;
     }
+    m_metaBpmSpin->blockSignals(true);
     m_metaBpmSpin->setValue(m_currentBeatmap.meta.bpm);
-    m_metaOffsetSpin->setValue(m_currentBeatmap.meta.audioOffset);
+    m_metaBpmSpin->blockSignals(false);
 
-    if (m_descBgDimSlider) {
-        m_descBgDimSlider->setValue(m_backgroundDimPercent);
+    if (m_sideBpmSpin) {
+        m_sideBpmSpin->blockSignals(true);
+        m_sideBpmSpin->setValue(m_currentBeatmap.meta.bpm);
+        m_sideBpmSpin->blockSignals(false);
     }
-    if (m_descBgDimValLabel) {
-        m_descBgDimValLabel->setText(QStringLiteral("%1%").arg(m_backgroundDimPercent));
+
+    m_metaOffsetSpin->blockSignals(true);
+    m_metaOffsetSpin->setValue(m_currentBeatmap.meta.audioOffset);
+    m_metaOffsetSpin->blockSignals(false);
+
+    if (m_sideOffsetSpin) {
+        m_sideOffsetSpin->blockSignals(true);
+        m_sideOffsetSpin->setValue(m_currentBeatmap.meta.audioOffset);
+        m_sideOffsetSpin->blockSignals(false);
     }
-    if (m_descBgBlurSlider) {
-        m_descBgBlurSlider->setValue(m_backgroundBlurRadius);
+
+    if (m_sideDurationSpin) {
+        m_sideDurationSpin->blockSignals(true);
+        m_sideDurationSpin->setValue(m_totalDurationMs / 1000);
+        m_sideDurationSpin->blockSignals(false);
     }
-    if (m_descBgBlurValLabel) {
-        m_descBgBlurValLabel->setText(QStringLiteral("%1 px").arg(m_backgroundBlurRadius));
+
+    if (m_metaPreviewTimeSpin) {
+        m_metaPreviewTimeSpin->blockSignals(true);
+        m_metaPreviewTimeSpin->setValue(m_currentBeatmap.meta.previewTimeMs);
+        m_metaPreviewTimeSpin->blockSignals(false);
     }
-    if (m_descBgDesatSlider) {
-        m_descBgDesatSlider->setValue(m_desaturationPercent);
+
+    if (m_metaScrollSpeedSpin) {
+        m_metaScrollSpeedSpin->blockSignals(true);
+        m_metaScrollSpeedSpin->setValue(m_currentBeatmap.gameplay.scrollSpeed);
+        m_metaScrollSpeedSpin->blockSignals(false);
     }
-    if (m_descBgDesatValLabel) {
-        m_descBgDesatValLabel->setText(QStringLiteral("%1%").arg(m_desaturationPercent));
+
+    if (m_metaHpDrainSpin) {
+        m_metaHpDrainSpin->blockSignals(true);
+        m_metaHpDrainSpin->setValue(m_currentBeatmap.gameplay.hpDrainRate);
+        m_metaHpDrainSpin->blockSignals(false);
     }
-    if (m_descBgVignetteSlider) {
-        m_descBgVignetteSlider->setValue(m_vignettePercent);
+
+    if (m_speedCombo) {
+        int idx = m_speedCombo->findData(1.0);
+        if (idx >= 0) {
+            m_speedCombo->blockSignals(true);
+            m_speedCombo->setCurrentIndex(idx);
+            m_speedCombo->blockSignals(false);
+        }
     }
-    if (m_descBgVignetteValLabel) {
-        m_descBgVignetteValLabel->setText(QStringLiteral("%1%").arg(m_vignettePercent));
+    if (m_mediaPlayer) {
+        m_mediaPlayer->setPlaybackRate(1.0);
     }
+
     updateCachedBackground();
     updateStatusNotesCount();
     if (m_descAudioPathLabel) {
@@ -1609,6 +2188,7 @@ void BeatmapEditorWidget::loadBeatmap(const Beatmap &beatmap, const QString &aud
     if (!m_sourceAudioPath.isEmpty() && QFile::exists(m_sourceAudioPath)) {
         m_mediaPlayer->setSource(QUrl::fromLocalFile(m_sourceAudioPath));
         m_waveform->load(m_sourceAudioPath);
+        updateAudioVolumes();
     } else {
         m_waveform->clear();
     }
@@ -1618,6 +2198,7 @@ void BeatmapEditorWidget::loadBeatmap(const Beatmap &beatmap, const QString &aud
     m_timelineCanvas->setBpm(m_currentBeatmap.meta.bpm);
     m_timelineCanvas->setAudioOffset(m_currentBeatmap.meta.audioOffset);
     m_timelineCanvas->setCurrentTime(0);
+    m_lastHitSoundCheckTimeMs = 0.0;
     m_userScrolledAway = false;
     m_isAutoScrolling = false;
     m_timelineCanvas->setScrollTime(0);
@@ -1631,6 +2212,7 @@ void BeatmapEditorWidget::loadBeatmap(const Beatmap &beatmap, const QString &aud
     updateStats();
 
     m_initialMeta = m_currentBeatmap.meta;
+    m_initialGameplay = m_currentBeatmap.gameplay;
     m_initialCoverPath = m_sourceCoverPath;
     m_initialAudioPath = m_sourceAudioPath;
     m_initialDurationMs = m_totalDurationMs;
@@ -1640,13 +2222,26 @@ void BeatmapEditorWidget::loadBeatmap(const Beatmap &beatmap, const QString &aud
     m_undoStack.setClean();
 }
 
+bool BeatmapEditorWidget::isPlaybackActive() const
+{
+    return m_isPreRoll || (m_mediaPlayer && m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState);
+}
+
 void BeatmapEditorWidget::stopPlayback()
 {
-    m_mediaPlayer->stop();
+    m_isPreRoll = false;
+    if (m_mediaPlayer) {
+        m_mediaPlayer->stop();
+        m_mediaPlayer->setPosition(0);
+    }
     m_playbackTimer->stop();
     m_audioClock.invalidate();
     m_clockBaseMs = 0;
-    m_lastMediaPos = 0;
+    m_lastMediaPos = -1;
+    m_lastReportedPlaybackMs = 0.0;
+    m_currentChartTimeMs = 0.0;
+    m_lastHitSoundCheckTimeMs = -1.0;
+    m_lastAudioHitSoundMs = -1.0;
     m_timelineCanvas->setCurrentTime(0);
     m_userScrolledAway = false;
     m_playheadInViewMs = 0;
@@ -1658,28 +2253,86 @@ void BeatmapEditorWidget::stopPlayback()
     updateTimeDisplay(0);
 }
 
+void BeatmapEditorWidget::startPlaybackFromCurrent()
+{
+    if (!m_mediaPlayer) return;
+
+    m_userScrolledAway = false;
+    m_playheadInViewMs = 0;
+
+    int chartStartMs = qBound(0, static_cast<int>(std::round(m_currentChartTimeMs)), m_totalDurationMs);
+    int offset = SettingsManager::instance().audioOffsetMs();
+    int targetAudioPos = chartStartMs + offset;
+
+    double w = m_timelineCanvas->width();
+    double pxPerMs = m_timelineCanvas->pixelsPerSecond() / 1000.0;
+    double playheadX = m_timelineCanvas->timeToX(chartStartMs);
+
+    // If red line is currently outside the normal viewing zone, bring it into view at 20% from left
+    if (w > 100 && pxPerMs > 0.0001 && (playheadX < 0.10 * w || playheadX > 0.85 * w)) {
+        int newScroll = qMax(0, chartStartMs - static_cast<int>((0.20 * w) / pxPerMs));
+        m_isAutoScrolling = true;
+        m_timelineCanvas->setScrollTime(newScroll);
+        m_isAutoScrolling = false;
+    }
+
+    m_mediaPlayer->setAudioOutput(m_audioOutput);
+    updateAudioVolumes();
+    m_lastHitSoundCheckTimeMs = static_cast<double>(chartStartMs);
+
+    if (chartStartMs == 0 && offset > 0) {
+        m_isPreRoll = false;
+        m_clockBaseMs = 0;
+        m_lastMediaPos = 0;
+        m_lastReportedPlaybackMs = 0.0;
+        m_lastAudioHitSoundMs = 0.0;
+        m_mediaPlayer->setPosition(0);
+        m_audioClock.restart();
+        m_mediaPlayer->play();
+    } else if (targetAudioPos >= 0) {
+        m_isPreRoll = false;
+        m_clockBaseMs = targetAudioPos;
+        m_lastMediaPos = targetAudioPos;
+        m_lastReportedPlaybackMs = static_cast<double>(targetAudioPos);
+        m_lastAudioHitSoundMs = static_cast<double>(targetAudioPos);
+        m_mediaPlayer->setPosition(targetAudioPos);
+        m_audioClock.restart();
+        m_mediaPlayer->play();
+    } else {
+        m_isPreRoll = true;
+        m_preRollBaseChartMs = static_cast<double>(chartStartMs);
+        m_lastAudioHitSoundMs = 0.0;
+        m_mediaPlayer->setPosition(0);
+        m_audioClock.restart();
+        m_playBtn->setText(QStringLiteral("||"));
+        m_playbackTimer->start(1);
+    }
+}
+
+void BeatmapEditorWidget::pausePlayback()
+{
+    if (m_isPreRoll) {
+        m_isPreRoll = false;
+        m_playbackTimer->stop();
+        m_audioClock.invalidate();
+        m_playBtn->setText(QStringLiteral("▶"));
+        m_lastHitSoundCheckTimeMs = -1.0;
+        m_lastAudioHitSoundMs = -1.0;
+        if (m_isTapRecording) {
+            handleToggleTapRecord();
+        }
+    } else if (m_mediaPlayer && m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) {
+        m_mediaPlayer->pause();
+    }
+}
+
 void BeatmapEditorWidget::handlePlayPauseToggle()
 {
     AudioManager::instance().playClickSound();
-    if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) {
-        m_mediaPlayer->pause();
+    if (isPlaybackActive()) {
+        pausePlayback();
     } else {
-        m_userScrolledAway = false;
-        m_playheadInViewMs = 0;
-        int currentMs = static_cast<int>(m_mediaPlayer->position());
-        double w = m_timelineCanvas->width();
-        double pxPerMs = m_timelineCanvas->pixelsPerSecond() / 1000.0;
-        double playheadX = m_timelineCanvas->timeToX(currentMs);
-
-        // If red line is currently outside the normal viewing zone, page it into view at 15% from left
-        if (w > 100 && pxPerMs > 0.0001 && (playheadX < 0 || playheadX > 0.85 * w)) {
-            int newScroll = qMax(0, currentMs - static_cast<int>((0.15 * w) / pxPerMs));
-            m_isAutoScrolling = true;
-            m_timelineCanvas->setScrollTime(newScroll);
-            m_isAutoScrolling = false;
-        }
-
-        m_mediaPlayer->play();
+        startPlaybackFromCurrent();
     }
 }
 
@@ -1692,7 +2345,7 @@ void BeatmapEditorWidget::handleStop()
 void BeatmapEditorWidget::handleStepBackward()
 {
     AudioManager::instance().playClickSound();
-    int currentMs = static_cast<int>(m_mediaPlayer->position());
+    int currentMs = static_cast<int>(std::round(m_currentChartTimeMs));
     double step = m_timelineCanvas->quantIntervalMs();
     int targetMs = qMax(0, static_cast<int>(m_timelineCanvas->snapTime(currentMs - static_cast<int>(step + 2))));
     handleSeekRequested(targetMs);
@@ -1701,7 +2354,7 @@ void BeatmapEditorWidget::handleStepBackward()
 void BeatmapEditorWidget::handleStepForward()
 {
     AudioManager::instance().playClickSound();
-    int currentMs = static_cast<int>(m_mediaPlayer->position());
+    int currentMs = static_cast<int>(std::round(m_currentChartTimeMs));
     double step = m_timelineCanvas->quantIntervalMs();
     int targetMs = qMin(m_totalDurationMs, static_cast<int>(m_timelineCanvas->snapTime(currentMs + static_cast<int>(step + 2))));
     handleSeekRequested(targetMs);
@@ -1709,14 +2362,12 @@ void BeatmapEditorWidget::handleStepForward()
 
 void BeatmapEditorWidget::handleSpeedChanged(int index)
 {
+    Q_UNUSED(index);
+    if (!m_speedCombo || !m_mediaPlayer) return;
     AudioManager::instance().playClickSound();
-    qreal speed = 1.0;
-    switch (index) {
-        case 0: speed = 0.25; break;
-        case 1: speed = 0.50; break;
-        case 2: speed = 0.75; break;
-        case 3: speed = 1.00; break;
-        default: speed = 1.00; break;
+    qreal speed = m_speedCombo->currentData().toReal();
+    if (speed <= 0.0) {
+        speed = 1.0;
     }
     m_mediaPlayer->setPlaybackRate(speed);
 }
@@ -1737,27 +2388,63 @@ void BeatmapEditorWidget::handleSliderReleased()
 
 void BeatmapEditorWidget::handleSeekRequested(int timeMs)
 {
-    m_clockBaseMs = timeMs;
-    m_lastMediaPos = timeMs;
-    if (m_audioClock.isValid()) {
-        m_audioClock.restart();
+    int clampedChartMs = qBound(0, timeMs, m_totalDurationMs);
+    m_currentChartTimeMs = static_cast<double>(clampedChartMs);
+    int offset = SettingsManager::instance().audioOffsetMs();
+    int targetAudioPos = clampedChartMs + offset;
+    m_lastHitSoundCheckTimeMs = static_cast<double>(clampedChartMs);
+
+    if (isPlaybackActive()) {
+        if (targetAudioPos >= 0) {
+            m_isPreRoll = false;
+            m_clockBaseMs = targetAudioPos;
+            m_lastMediaPos = targetAudioPos;
+            m_lastReportedPlaybackMs = static_cast<double>(targetAudioPos);
+            m_lastAudioHitSoundMs = static_cast<double>(targetAudioPos);
+            m_audioClock.restart();
+            m_mediaPlayer->setPosition(targetAudioPos);
+            if (m_mediaPlayer->playbackState() != QMediaPlayer::PlayingState) {
+                m_mediaPlayer->play();
+            }
+        } else {
+            m_isPreRoll = true;
+            m_preRollBaseChartMs = static_cast<double>(clampedChartMs);
+            m_lastAudioHitSoundMs = 0.0;
+            m_audioClock.restart();
+            if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) {
+                m_mediaPlayer->pause();
+            }
+            m_mediaPlayer->setPosition(0);
+            m_playbackTimer->start(1);
+        }
+    } else {
+        int clampedAudioPos = qMax(0, targetAudioPos);
+        m_clockBaseMs = clampedAudioPos;
+        m_lastMediaPos = clampedAudioPos;
+        m_lastReportedPlaybackMs = static_cast<double>(clampedAudioPos);
+        m_lastAudioHitSoundMs = static_cast<double>(clampedAudioPos);
+        m_mediaPlayer->setPosition(clampedAudioPos);
     }
-    m_timelineCanvas->setCurrentTime(timeMs);
-    m_mediaPlayer->setPosition(timeMs);
-    updateTimeDisplay(timeMs);
+
+    m_timelineCanvas->setCurrentTime(clampedChartMs);
+    updateTimeDisplay(clampedChartMs);
 
     m_userScrolledAway = false;
     m_playheadInViewMs = 0;
-    double w = m_timelineCanvas->width();
-    double pxPerMs = m_timelineCanvas->pixelsPerSecond() / 1000.0;
-    double playheadX = m_timelineCanvas->timeToX(timeMs);
 
-    // If seeking puts red line outside normal viewing zone, page it into view at 15% from left
-    if (w > 100 && pxPerMs > 0.0001 && (playheadX < 0 || playheadX > 0.85 * w)) {
-        int newScroll = qMax(0, timeMs - static_cast<int>((0.15 * w) / pxPerMs));
-        m_isAutoScrolling = true;
-        m_timelineCanvas->setScrollTime(newScroll);
-        m_isAutoScrolling = false;
+    // Do NOT jerk the canvas while the user is actively scrubbing the ruler
+    if (!m_timelineCanvas->isScrubbingRuler()) {
+        double w = m_timelineCanvas->width();
+        double pxPerMs = m_timelineCanvas->pixelsPerSecond() / 1000.0;
+        double playheadX = m_timelineCanvas->timeToX(clampedChartMs);
+
+        // Only bring playhead into view if seeking placed it completely off-screen
+        if (w > 100 && pxPerMs > 0.0001 && (playheadX < 0 || playheadX > w)) {
+            int newScroll = qMax(0, clampedChartMs - static_cast<int>((0.30 * w) / pxPerMs));
+            m_isAutoScrolling = true;
+            m_timelineCanvas->setScrollTime(newScroll);
+            m_isAutoScrolling = false;
+        }
     }
 }
 
@@ -1803,6 +2490,7 @@ void BeatmapEditorWidget::handleNoteAddRequested(int timeMs)
     note.timeMs = timeMs;
     note.type = QStringLiteral("single");
 
+    AudioManager::instance().playClickSound();
     m_undoStack.push(new AddNoteCommand(this, note));
 }
 
@@ -1831,6 +2519,7 @@ void BeatmapEditorWidget::handleNotesBatchAddRequested(const QVector<NoteData> &
 void BeatmapEditorWidget::handleNoteDeleteRequested(int noteIndex)
 {
     if (noteIndex >= 0 && noteIndex < m_currentBeatmap.notes.size()) {
+        AudioManager::instance().playClickSound();
         QVector<NoteData> toDelete;
         toDelete.append(m_currentBeatmap.notes[noteIndex]);
         m_undoStack.push(new DeleteNotesCommand(this, toDelete));
@@ -1846,6 +2535,7 @@ void BeatmapEditorWidget::handleNotesDeleteRequested(const QVector<int> &indices
         }
     }
     if (!toDelete.isEmpty()) {
+        AudioManager::instance().playClickSound();
         m_undoStack.push(new DeleteNotesCommand(this, toDelete));
     }
 }
@@ -1899,7 +2589,13 @@ void BeatmapEditorWidget::handleRedo()
 
 void BeatmapEditorWidget::executeAddNote(const NoteData &note)
 {
-    AudioManager::instance().playClickSound();
+    // Prevent duplicate notes within 15ms
+    for (const auto &n : m_currentBeatmap.notes) {
+        if (qAbs(n.timeMs - note.timeMs) <= 15) {
+            return;
+        }
+    }
+
     m_currentBeatmap.notes.append(note);
     std::sort(m_currentBeatmap.notes.begin(), m_currentBeatmap.notes.end(), [](const NoteData &a, const NoteData &b) {
         return a.timeMs < b.timeMs;
@@ -1932,7 +2628,6 @@ void BeatmapEditorWidget::executeRemoveNote(const NoteData &note)
 
 void BeatmapEditorWidget::executeDeleteNotes(const QVector<NoteData> &notes)
 {
-    AudioManager::instance().playClickSound();
     QSet<int> timesToRemove;
     for (const auto &n : notes) timesToRemove.insert(n.timeMs);
 
@@ -1992,7 +2687,16 @@ void BeatmapEditorWidget::executeMoveNotes(const QVector<int> &originalTimes, in
 void BeatmapEditorWidget::executeBatchAddNotes(const QVector<NoteData> &notes)
 {
     for (const auto &n : notes) {
-        m_currentBeatmap.notes.append(n);
+        bool exists = false;
+        for (const auto &cn : m_currentBeatmap.notes) {
+            if (qAbs(cn.timeMs - n.timeMs) <= 15) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            m_currentBeatmap.notes.append(n);
+        }
     }
     std::sort(m_currentBeatmap.notes.begin(), m_currentBeatmap.notes.end(), [](const NoteData &a, const NoteData &b) {
         return a.timeMs < b.timeMs;
@@ -2052,8 +2756,8 @@ void BeatmapEditorWidget::handleToggleTapRecord()
         m_saveStatusLabel->setVisible(true);
 
         // Turn on playback automatically
-        if (m_mediaPlayer->playbackState() != QMediaPlayer::PlayingState) {
-            m_mediaPlayer->play();
+        if (!isPlaybackActive()) {
+            startPlaybackFromCurrent();
         }
     } else {
         m_tapRecordBtn->setChecked(false);
@@ -2062,13 +2766,13 @@ void BeatmapEditorWidget::handleToggleTapRecord()
         m_saveStatusLabel->setVisible(false);
 
         // Turn on pause automatically
-        if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState) {
-            m_mediaPlayer->pause();
+        if (isPlaybackActive()) {
+            pausePlayback();
         }
 
         // Commit recorded notes to Undo stack
         if (!m_tapRecordSessionNotes.isEmpty()) {
-            m_undoStack.push(new BatchAddNotesCommand(this, m_tapRecordSessionNotes));
+            m_undoStack.push(new BatchAddNotesCommand(this, m_tapRecordSessionNotes, true));
             m_tapRecordSessionNotes.clear();
         }
     }
@@ -2129,6 +2833,17 @@ void BeatmapEditorWidget::handleBpmChanged(double bpm)
     m_isMetadataModified = true;
     m_currentBeatmap.meta.bpm = bpm;
     m_timelineCanvas->setBpm(bpm); // Instant dynamic grid re-render (Card 11)
+
+    if (m_metaBpmSpin && m_metaBpmSpin->value() != bpm) {
+        m_metaBpmSpin->blockSignals(true);
+        m_metaBpmSpin->setValue(bpm);
+        m_metaBpmSpin->blockSignals(false);
+    }
+    if (m_sideBpmSpin && m_sideBpmSpin->value() != bpm) {
+        m_sideBpmSpin->blockSignals(true);
+        m_sideBpmSpin->setValue(bpm);
+        m_sideBpmSpin->blockSignals(false);
+    }
 }
 
 void BeatmapEditorWidget::handleOffsetChanged(int offsetMs)
@@ -2136,6 +2851,17 @@ void BeatmapEditorWidget::handleOffsetChanged(int offsetMs)
     m_isMetadataModified = true;
     m_currentBeatmap.meta.audioOffset = offsetMs;
     m_timelineCanvas->setAudioOffset(offsetMs); // Instant dynamic grid re-render (Card 11)
+
+    if (m_metaOffsetSpin && m_metaOffsetSpin->value() != offsetMs) {
+        m_metaOffsetSpin->blockSignals(true);
+        m_metaOffsetSpin->setValue(offsetMs);
+        m_metaOffsetSpin->blockSignals(false);
+    }
+    if (m_sideOffsetSpin && m_sideOffsetSpin->value() != offsetMs) {
+        m_sideOffsetSpin->blockSignals(true);
+        m_sideOffsetSpin->setValue(offsetMs);
+        m_sideOffsetSpin->blockSignals(false);
+    }
 }
 
 void BeatmapEditorWidget::handleQuantPresetChanged(int index)
@@ -2248,8 +2974,10 @@ void BeatmapEditorWidget::handleChooseAudio()
     // Load new audio source into player and waveform decoder
     m_mediaPlayer->setSource(QUrl::fromLocalFile(filePath));
     m_waveform->load(filePath);
+    updateAudioVolumes();
 
     m_saveStatusLabel->setText(QStringLiteral("Аудиофайл карты обновлен!"));
+    m_saveStatusLabel->setStyleSheet(Theme::statusLabelSuccessStyle());
     m_saveStatusLabel->setVisible(true);
     QTimer::singleShot(2500, this, [this]() { m_saveStatusLabel->setVisible(false); });
     update();
@@ -2274,8 +3002,8 @@ bool BeatmapEditorWidget::validateMapData(QString *errorMessage)
         return false;
     }
 
-    if (m_currentBeatmap.meta.bpm < 30.0 || m_currentBeatmap.meta.bpm > 300.0) {
-        if (errorMessage) *errorMessage = QStringLiteral("Значение BPM должно находиться в диапазоне от 30.0 до 300.0.");
+    if (m_currentBeatmap.meta.bpm < 30.0 || m_currentBeatmap.meta.bpm > 1999.0) {
+        if (errorMessage) *errorMessage = QStringLiteral("Значение BPM должно находиться в диапазоне от 30.0 до 1999.0.");
         m_metaBpmSpin->setFocus();
         return false;
     }
@@ -2285,16 +3013,16 @@ bool BeatmapEditorWidget::validateMapData(QString *errorMessage)
         return false;
     }
 
-    QString audioExt = QFileInfo(m_sourceAudioPath).suffix().toLower();
-    if (audioExt != QStringLiteral("mp3") && audioExt != QStringLiteral("wav") && audioExt != QStringLiteral("ogg")) {
-        if (errorMessage) *errorMessage = QStringLiteral("Неподдерживаемый аудиоформат '%1'. Поддерживаются .mp3, .wav, .ogg.").arg(audioExt);
+    QString audioValidateErr;
+    if (!CoverManager::validateAudioFile(m_sourceAudioPath, &audioValidateErr)) {
+        if (errorMessage) *errorMessage = QStringLiteral("Аудиофайл карты поврежден или имеет некорректный формат: %1").arg(audioValidateErr);
         return false;
     }
 
     return true;
 }
 
-void BeatmapEditorWidget::handleSaveMap()
+bool BeatmapEditorWidget::handleSaveMap()
 {
     AudioManager::instance().playClickSound();
 
@@ -2302,9 +3030,9 @@ void BeatmapEditorWidget::handleSaveMap()
     if (!validateMapData(&validationError)) {
         QMessageBox::warning(this, QStringLiteral("Ошибка проверки структуры карты"), validationError);
         m_saveStatusLabel->setText(validationError);
-        m_saveStatusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #e57388; font-weight: bold;"));
+        m_saveStatusLabel->setStyleSheet(Theme::statusLabelErrorStyle());
         m_saveStatusLabel->setVisible(true);
-        return;
+        return false;
     }
 
     QString outBkeyPath = m_currentBeatmap.bkeyFilePath;
@@ -2324,6 +3052,7 @@ void BeatmapEditorWidget::handleSaveMap()
 
     if (ok) {
         m_initialMeta = m_currentBeatmap.meta;
+    m_initialGameplay = m_currentBeatmap.gameplay;
         m_initialCoverPath = m_sourceCoverPath;
         m_initialAudioPath = m_sourceAudioPath;
         m_initialDurationMs = m_totalDurationMs;
@@ -2331,16 +3060,74 @@ void BeatmapEditorWidget::handleSaveMap()
         m_isMetadataModified = false;
         m_undoStack.setClean();
         m_saveStatusLabel->setText(QStringLiteral("Карта успешно сохранена!"));
-        m_saveStatusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #2ecc71; font-weight: bold;"));
+        m_saveStatusLabel->setStyleSheet(Theme::statusLabelSuccessStyle());
         m_saveStatusLabel->setVisible(true);
         QTimer::singleShot(3500, this, [this]() {
             m_saveStatusLabel->setVisible(false);
         });
-    } else {
-        m_saveStatusLabel->setText(QStringLiteral("Ошибка сохранения: %1").arg(error));
-        m_saveStatusLabel->setStyleSheet(QStringLiteral("font-size: 11px; color: #e57388; font-weight: bold;"));
-        m_saveStatusLabel->setVisible(true);
+        return true;
     }
+
+    // Сохранение не удалось: информируем пользователя и предлагаем сохранить под новым именем
+    m_saveStatusLabel->setText(QStringLiteral("Ошибка сохранения: %1").arg(error));
+    m_saveStatusLabel->setStyleSheet(Theme::statusLabelErrorStyle());
+    m_saveStatusLabel->setVisible(true);
+
+    QMessageBox msgBox(this);
+    msgBox.setWindowTitle(QStringLiteral("Ошибка сохранения карты"));
+    msgBox.setText(QStringLiteral("Не удалось сохранить карту:\n%1\n\nЖелаете сохранить файл под другим именем?").arg(error));
+    msgBox.setIcon(QMessageBox::Warning);
+    QPushButton *saveAsBtn = msgBox.addButton(QStringLiteral("Сохранить как..."), QMessageBox::ActionRole);
+    QPushButton *cancelBtn = msgBox.addButton(QStringLiteral("Отмена"), QMessageBox::RejectRole);
+    Q_UNUSED(cancelBtn);
+    msgBox.setDefaultButton(saveAsBtn);
+    msgBox.exec();
+
+    if (msgBox.clickedButton() == saveAsBtn) {
+        QString songsDir = SongSelectWidget::songsDirectory();
+        QString newPath = QFileDialog::getSaveFileName(
+            this,
+            QStringLiteral("Сохранить карту под новым именем"),
+            songsDir,
+            QStringLiteral("Карта BeatKey (*.bkey)")
+        );
+        if (!newPath.isEmpty()) {
+            if (!newPath.endsWith(QStringLiteral(".bkey"), Qt::CaseInsensitive)) {
+                newPath += QStringLiteral(".bkey");
+            }
+            QString saveAsError;
+            bool savedAs = BeatmapManager::instance().exportToFile(
+                newPath,
+                m_currentBeatmap,
+                m_sourceAudioPath,
+                m_sourceCoverPath,
+                &saveAsError
+            );
+            if (savedAs) {
+                m_currentBeatmap.bkeyFilePath = newPath;
+                m_initialMeta = m_currentBeatmap.meta;
+    m_initialGameplay = m_currentBeatmap.gameplay;
+                m_initialCoverPath = m_sourceCoverPath;
+                m_initialAudioPath = m_sourceAudioPath;
+                m_initialDurationMs = m_totalDurationMs;
+                m_isDurationManuallyEdited = false;
+                m_isMetadataModified = false;
+                m_undoStack.setClean();
+                m_saveStatusLabel->setText(QStringLiteral("Карта успешно сохранена!"));
+                m_saveStatusLabel->setStyleSheet(Theme::statusLabelSuccessStyle());
+                m_saveStatusLabel->setVisible(true);
+                QTimer::singleShot(3500, this, [this]() {
+                    m_saveStatusLabel->setVisible(false);
+                });
+                return true;
+            } else {
+                QMessageBox::critical(this, QStringLiteral("Ошибка сохранения"),
+                    QStringLiteral("Не удалось сохранить карту в файл:\n%1").arg(saveAsError));
+            }
+        }
+    }
+
+    return false;
 }
 
 void BeatmapEditorWidget::handleExportBkey()
@@ -2349,7 +3136,7 @@ void BeatmapEditorWidget::handleExportBkey()
 
     QString validationError;
     if (!validateMapData(&validationError)) {
-        QMessageBox::warning(this, QStringLiteral("Ошибка перед экспортом"), validationError);
+        CoverManager::showMediaErrorDialog(this, QStringLiteral("Ошибка перед экспортом"), validationError);
         return;
     }
 
@@ -2379,10 +3166,10 @@ void BeatmapEditorWidget::handleExportBkey()
     );
 
     if (ok) {
-        QMessageBox::information(this, QStringLiteral("Экспорт завершен"),
+        CoverManager::showInfoDialog(this, QStringLiteral("Экспорт завершен"),
             QStringLiteral("Пакет карты успешно экспортирован:\n%1").arg(savePath));
     } else {
-        QMessageBox::critical(this, QStringLiteral("Ошибка экспорта"),
+        CoverManager::showMediaErrorDialog(this, QStringLiteral("Ошибка экспорта"),
             QStringLiteral("Не удалось экспортировать карту:\n%1").arg(error));
     }
 }
@@ -2393,6 +3180,22 @@ void BeatmapEditorWidget::handleExportBkey()
 
 void BeatmapEditorWidget::keyPressEvent(QKeyEvent *event)
 {
+    if (m_editorStack && m_editorStack->currentIndex() == 2) {
+        if (event->key() == Qt::Key_F11 && !event->isAutoRepeat()
+            && m_testStack && m_testStack->currentIndex() == 1) {
+            const bool nextFs = !m_isTestFullscreenActive;
+            setTestFullscreenActive(nextFs);
+            if (m_testFullscreenCheck) {
+                const QSignalBlocker blocker(m_testFullscreenCheck);
+                m_testFullscreenCheck->setChecked(nextFs);
+            }
+            event->accept();
+            return;
+        }
+        QWidget::keyPressEvent(event);
+        return;
+    }
+
     // Ctrl+S quick save
     Qt::Key normKey = SettingsManager::normalizeKey(event);
     if ((event->modifiers() & Qt::ControlModifier)) {
@@ -2443,14 +3246,19 @@ void BeatmapEditorWidget::keyPressEvent(QKeyEvent *event)
 
     // Tap Record active: capture configured rhythm keys and Space
     if (m_isTapRecording) {
+        if (event->isAutoRepeat()) {
+            event->accept();
+            return;
+        }
+
         Qt::Key k1 = SettingsManager::instance().primaryKey();
         Qt::Key k2 = SettingsManager::instance().secondaryKey();
 
         if (SettingsManager::isKeyMatching(event, k1) ||
             SettingsManager::isKeyMatching(event, k2)) {
 
-            int currentAudioMs = static_cast<int>(m_mediaPlayer->position());
-            int snappedMs = m_timelineCanvas->snapTime(currentAudioMs);
+            int currentChartMs = static_cast<int>(std::round(m_currentChartTimeMs));
+            int snappedMs = m_timelineCanvas->snapTime(currentChartMs);
 
             // Avoid duplicate note at the same exact snap tick
             bool exists = false;
@@ -2482,59 +3290,189 @@ void BeatmapEditorWidget::keyPressEvent(QKeyEvent *event)
 
 void BeatmapEditorWidget::updatePlaybackTick()
 {
+    int offset = SettingsManager::instance().audioOffsetMs();
+
+    if (m_isPreRoll) {
+        qreal rate = m_mediaPlayer ? m_mediaPlayer->playbackRate() : 1.0;
+        double chartTimeMs = m_preRollBaseChartMs + (m_audioClock.isValid() ? (m_audioClock.nsecsElapsed() / 1000000.0) * rate : 0.0);
+
+        if (chartTimeMs + static_cast<double>(offset) >= 0.0) {
+            m_isPreRoll = false;
+            m_clockBaseMs = 0;
+            m_lastMediaPos = -1;
+            m_lastReportedPlaybackMs = 0.0;
+            m_lastAudioHitSoundMs = -1.0;
+            if (m_mediaPlayer) {
+                m_mediaPlayer->setPosition(0);
+                m_audioClock.restart();
+                m_mediaPlayer->play();
+            }
+        }
+
+        if (chartTimeMs >= m_totalDurationMs) {
+            pausePlayback();
+            m_currentChartTimeMs = static_cast<double>(m_totalDurationMs);
+            m_timelineCanvas->setCurrentTime(m_totalDurationMs);
+            updateTimeDisplay(m_totalDurationMs);
+            return;
+        }
+
+        double preciseTimeMs = qBound(0.0, chartTimeMs, static_cast<double>(m_totalDurationMs));
+        m_currentChartTimeMs = preciseTimeMs;
+
+        if (m_playHitsoundsCheckBox && m_playHitsoundsCheckBox->isChecked()) {
+            double prevVis = m_lastHitSoundCheckTimeMs;
+            if (prevVis >= 0.0 && preciseTimeMs >= prevVis && (preciseTimeMs - prevVis) <= 100.0) {
+                for (const auto &note : m_currentBeatmap.notes) {
+                    if (note.timeMs > prevVis && note.timeMs <= preciseTimeMs) {
+                        m_timelineCanvas->triggerTapFlash(note.timeMs);
+                    }
+                    if (note.timeMs > preciseTimeMs) {
+                        break;
+                    }
+                }
+            }
+        }
+        m_lastHitSoundCheckTimeMs = preciseTimeMs;
+
+        m_timelineCanvas->setCurrentTime(preciseTimeMs);
+        updateTimeDisplay(static_cast<int>(preciseTimeMs));
+        return;
+    }
+
     if (m_mediaPlayer->playbackState() == QMediaPlayer::PlayingState && m_audioClock.isValid()) {
         qreal rate = m_mediaPlayer->playbackRate();
         qint64 currentMediaPos = m_mediaPlayer->position();
         if (currentMediaPos != m_lastMediaPos) {
             m_lastMediaPos = currentMediaPos;
-            m_clockBaseMs = currentMediaPos;
-            m_audioClock.restart();
+            double currentEst = static_cast<double>(m_clockBaseMs) + (m_audioClock.isValid() ? (m_audioClock.nsecsElapsed() / 1000000.0) * rate : 0.0);
+            double diff = static_cast<double>(currentMediaPos) - currentEst;
+            if (qAbs(diff) > 200.0) {
+                m_clockBaseMs = currentMediaPos;
+                m_lastReportedPlaybackMs = static_cast<double>(currentMediaPos);
+                m_audioClock.restart();
+            }
         }
-        int interpolatedMs = m_clockBaseMs + static_cast<int>(m_audioClock.elapsed() * rate);
-        interpolatedMs = qBound(0, interpolatedMs, m_totalDurationMs);
-        m_timelineCanvas->setCurrentTime(interpolatedMs);
-        updateTimeDisplay(interpolatedMs);
+        double preciseAudioPosMs = static_cast<double>(m_clockBaseMs) + (m_audioClock.isValid() ? (m_audioClock.nsecsElapsed() / 1000000.0) * rate : 0.0);
+        if (preciseAudioPosMs < m_lastReportedPlaybackMs && (m_lastReportedPlaybackMs - preciseAudioPosMs) < 400.0) {
+            preciseAudioPosMs = m_lastReportedPlaybackMs;
+        } else {
+            m_lastReportedPlaybackMs = preciseAudioPosMs;
+        }
+        m_lastReportedPlaybackMs = preciseAudioPosMs;
+
+        double rawChartTimeMs = preciseAudioPosMs - static_cast<double>(offset);
+        if (rawChartTimeMs >= m_totalDurationMs) {
+            m_mediaPlayer->pause();
+            m_currentChartTimeMs = static_cast<double>(m_totalDurationMs);
+            m_timelineCanvas->setCurrentTime(m_totalDurationMs);
+            updateTimeDisplay(m_totalDurationMs);
+            return;
+        }
+
+        double preciseTimeMs = qBound(0.0, rawChartTimeMs, static_cast<double>(m_totalDurationMs));
+        m_currentChartTimeMs = preciseTimeMs;
+
+        // Аудио-хитсаунды привязаны к реальному аудиопотоку, а визуальная вспышка — к курсору таймлайна
+        if (m_playHitsoundsCheckBox && m_playHitsoundsCheckBox->isChecked()) {
+            double prevAudio = m_lastAudioHitSoundMs;
+            if (prevAudio >= 0.0 && preciseAudioPosMs >= prevAudio && (preciseAudioPosMs - prevAudio) <= 100.0) {
+                bool hitTriggered = false;
+                for (const auto &note : m_currentBeatmap.notes) {
+                    if (note.timeMs > prevAudio && note.timeMs <= preciseAudioPosMs) {
+                        if (!hitTriggered) {
+                            AudioManager::instance().playHitSound();
+                            hitTriggered = true;
+                        }
+                    }
+                    if (note.timeMs > preciseAudioPosMs) {
+                        break;
+                    }
+                }
+            }
+
+            double prevVis = m_lastHitSoundCheckTimeMs;
+            if (prevVis >= 0.0 && preciseTimeMs >= prevVis && (preciseTimeMs - prevVis) <= 100.0) {
+                for (const auto &note : m_currentBeatmap.notes) {
+                    if (note.timeMs > prevVis && note.timeMs <= preciseTimeMs) {
+                        m_timelineCanvas->triggerTapFlash(note.timeMs);
+                    }
+                    if (note.timeMs > preciseTimeMs) {
+                        break;
+                    }
+                }
+            }
+        }
+        m_lastAudioHitSoundMs = preciseAudioPosMs;
+        m_lastHitSoundCheckTimeMs = preciseTimeMs;
+
+        m_timelineCanvas->setCurrentTime(preciseTimeMs);
+        updateTimeDisplay(static_cast<int>(preciseTimeMs));
 
         double w = m_timelineCanvas->width();
         double pxPerMs = m_timelineCanvas->pixelsPerSecond() / 1000.0;
         if (w > 100 && pxPerMs > 0.0001 && !m_isScrubbing && !m_timelineCanvas->isInteracting()) {
-            double playheadX = m_timelineCanvas->timeToX(interpolatedMs);
+            double playheadX = m_timelineCanvas->timeToX(preciseTimeMs);
+
+            double rightThreshold = 0.75 * w;
+            double leftThreshold = 0.20 * w;
 
             if (m_userScrolledAway) {
-                // User navigated away. Check if they returned and are viewing the red line:
-                bool inViewingZone = (playheadX >= 0.05 * w && playheadX <= 0.85 * w);
+                // User navigated away. Check if they returned and are viewing the marker:
+                bool inViewingZone = (playheadX >= leftThreshold && playheadX <= rightThreshold);
                 if (inViewingZone) {
                     m_playheadInViewMs += 16;
-                    if (m_playheadInViewMs >= 700) {
-                        // Watched the red line for ~0.7s: seamlessly re-magnetize!
+                    if (m_playheadInViewMs >= 500) {
                         m_userScrolledAway = false;
                         m_playheadInViewMs = 0;
                     }
-                } else if (playheadX > 0.85 * w && playheadX < w + 80 && m_playheadInViewMs > 100) {
-                    // Reached the right threshold while in view: page forward and re-magnetize
+                } else if ((playheadX > rightThreshold && playheadX < w + 80) ||
+                           (playheadX < leftThreshold && playheadX > -80)) {
+                    // Approached either edge while in view: seamlessly re-magnetize and follow
                     m_userScrolledAway = false;
                     m_playheadInViewMs = 0;
-                    int newScroll = qMax(0, interpolatedMs - static_cast<int>((0.15 * w) / pxPerMs));
-                    m_isAutoScrolling = true;
-                    m_timelineCanvas->setScrollTime(newScroll);
-                    m_isAutoScrolling = false;
                 } else {
                     m_playheadInViewMs = 0;
                 }
-            } else {
-                // Active auto-following mode (Page Scroll):
-                // Red line moves across screen. When it reaches ~85% of screen width (or is off-screen),
-                // page screen forward so that red line is comfortably placed at 15% from left.
-                if (playheadX > 0.85 * w || playheadX < 0) {
-                    int newScroll = qMax(0, interpolatedMs - static_cast<int>((0.15 * w) / pxPerMs));
-                    m_isAutoScrolling = true;
-                    m_timelineCanvas->setScrollTime(newScroll);
-                    m_isAutoScrolling = false;
+            }
+
+            if (!m_userScrolledAway) {
+                // Smooth continuous bidirectional tracking:
+                if (playheadX > rightThreshold) {
+                    if (playheadX > w + 120) {
+                        // Far off screen to the right: bring into view
+                        double newScroll = qMax(0.0, preciseTimeMs - ((0.20 * w) / pxPerMs));
+                        m_isAutoScrolling = true;
+                        m_timelineCanvas->setScrollTimePrecise(newScroll);
+                        m_isAutoScrolling = false;
+                    } else {
+                        // Smooth continuous tracking as playhead pushes past right margin
+                        double targetScroll = preciseTimeMs - (rightThreshold / pxPerMs);
+                        targetScroll = qBound(0.0, targetScroll, static_cast<double>(m_timelineCanvas->maxScrollTime()));
+                        m_isAutoScrolling = true;
+                        m_timelineCanvas->setScrollTimePrecise(targetScroll);
+                        m_isAutoScrolling = false;
+                    }
+                } else if (playheadX < leftThreshold) {
+                    if (playheadX < -120) {
+                        // Far off screen to the left: bring into view
+                        double newScroll = qMax(0.0, preciseTimeMs - ((0.20 * w) / pxPerMs));
+                        m_isAutoScrolling = true;
+                        m_timelineCanvas->setScrollTimePrecise(newScroll);
+                        m_isAutoScrolling = false;
+                    } else {
+                        // Smooth continuous tracking as playhead approaches or pushes past left margin
+                        double targetScroll = preciseTimeMs - (leftThreshold / pxPerMs);
+                        targetScroll = qBound(0.0, targetScroll, static_cast<double>(m_timelineCanvas->maxScrollTime()));
+                        m_isAutoScrolling = true;
+                        m_timelineCanvas->setScrollTimePrecise(targetScroll);
+                        m_isAutoScrolling = false;
+                    }
                 }
             }
         }
     } else {
-        int currentMs = static_cast<int>(m_mediaPlayer->position());
+        int currentMs = static_cast<int>(std::round(m_currentChartTimeMs));
         m_timelineCanvas->setCurrentTime(currentMs);
         updateTimeDisplay(currentMs);
     }

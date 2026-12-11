@@ -9,6 +9,7 @@
 #include <QScrollArea>
 #include <QStackedWidget>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QLineEdit>
 #include <QDoubleSpinBox>
@@ -22,6 +23,10 @@
 
 #include "beatmap.h"
 #include "editortimelinecanvas.h"
+#include "gameresult.h"
+
+class GameplayWidget;
+class QVBoxLayout;
 #include "audiowaveform.h"
 
 /**
@@ -111,17 +116,13 @@ private slots:
     void handleChooseAudio();
 
     // Actions & Export
-    void handleSaveMap();
+    bool handleSaveMap();
     void handleExportBkey();
     void handleDeleteSelection();
     void handleUndo();
     void handleRedo();
     void handleBackButtonClicked();
     void handleTabChanged(int index);
-    void handleBgDimSliderChanged(int value);
-    void handleBgBlurSliderChanged(int value);
-    void handleBgDesatSliderChanged(int value);
-    void handleBgVignetteSliderChanged(int value);
 
 private:
     void setupUi();
@@ -134,18 +135,28 @@ private:
     QWidget* createEditorPage();
     QWidget* createDescriptionPage();
     QWidget* createPlaceholderPage(const QString &title, const QString &subtitle);
+    QWidget* createTestPage();
+    void startTestSession(qint64 startTimeMs);
+    void stopTestSession();
+    void setTestFullscreenActive(bool active);
+    void updateTestIdleSummary();
+    void handleTestFinished(const GameResult &result);
     void updateCoverPreview();
     void updateCachedBackground();
     void updateStatusNotesCount();
     int calculateLastNoteTime() const;
     void recalculateMapDuration(int audioDurationMs = 0);
     void setMapDuration(int durationMs);
+    void updateAudioVolumes();
+    void startPlaybackFromCurrent();
+    void pausePlayback();
 
     // Data
     Beatmap m_currentBeatmap;
     QString m_sourceAudioPath;
     QString m_sourceCoverPath;
     BeatmapMeta m_initialMeta;
+    BeatmapGameplay m_initialGameplay;
     QString m_initialCoverPath;
     QString m_initialAudioPath;
     int m_initialDurationMs;
@@ -163,13 +174,19 @@ private:
     int m_playheadInViewMs;
 
     // Audio & Waveform
+    bool isPlaybackActive() const;
     QMediaPlayer *m_mediaPlayer;
     QAudioOutput *m_audioOutput;
     QTimer *m_playbackTimer;
     AudioWaveform *m_waveform;
     QElapsedTimer m_audioClock;
     qint64 m_clockBaseMs;
+    double m_lastReportedPlaybackMs = 0.0;
     qint64 m_lastMediaPos;
+    double m_currentChartTimeMs = 0.0;
+    bool m_isPreRoll = false;
+    double m_preRollBaseChartMs = 0.0;
+    double m_lastAudioHitSoundMs = -1.0;
 
     // Undo / Redo
     QUndoStack m_undoStack;
@@ -183,21 +200,12 @@ private:
     QButtonGroup *m_tabGroup;
     QPushButton *m_tabEditorBtn;
     QPushButton *m_tabDescriptionBtn;
-    QPushButton *m_tabTimingBtn;
     QPushButton *m_tabTestBtn;
     QStackedWidget *m_editorStack;
 
     // Description Page Widgets
     QLabel *m_descCoverPreview;
     QLabel *m_descAudioPathLabel;
-    QSlider *m_descBgDimSlider;
-    QLabel *m_descBgDimValLabel;
-    QSlider *m_descBgBlurSlider;
-    QLabel *m_descBgBlurValLabel;
-    QSlider *m_descBgDesatSlider;
-    QLabel *m_descBgDesatValLabel;
-    QSlider *m_descBgVignetteSlider;
-    QLabel *m_descBgVignetteValLabel;
 
     // Top Header & Playback
     QFrame *m_headerContainer;
@@ -241,6 +249,9 @@ private:
     QComboBox *m_metaDiffCombo;
     QDoubleSpinBox *m_metaBpmSpin;
     QSpinBox *m_metaOffsetSpin;
+    QSpinBox *m_metaPreviewTimeSpin;
+    QDoubleSpinBox *m_metaScrollSpeedSpin;
+    QDoubleSpinBox *m_metaHpDrainSpin;
     QSpinBox *m_metaDurationSpin;
     QPushButton *m_autoDurationBtn;
     QPushButton *m_metaChooseCoverBtn;
@@ -252,15 +263,44 @@ private:
     QComboBox *m_quantPresetCombo;
     QSpinBox *m_quantCustomSpin;
 
+    // Sidebar Timing & Track Properties Widgets
+    QDoubleSpinBox *m_sideBpmSpin;
+    QSpinBox *m_sideOffsetSpin;
+    QSpinBox *m_sideDurationSpin;
+    QPushButton *m_sideAutoDurationBtn;
+
     // Selection Widgets
     QLabel *m_selCountLabel;
     QLabel *m_selTimeLabel;
     QPushButton *m_selDeleteBtn;
 
+    // Playback & Hitsounds Option
+    QCheckBox *m_playHitsoundsCheckBox;
+    double m_lastHitSoundCheckTimeMs;
+
     // Statistics Widgets
     QLabel *m_statTotalNotes;
     QLabel *m_statDuration;
     QLabel *m_statNps;
+
+    // Test Tab Widgets
+    QVBoxLayout *m_rootLayout = nullptr;
+    QVBoxLayout *m_testRootLayout = nullptr;
+    QFrame *m_testControlBar = nullptr;
+    QStackedWidget *m_testStack = nullptr;
+    GameplayWidget *m_testGameplayWidget = nullptr;
+    EditorTimelineCanvas *m_testTimelineCanvas = nullptr;
+    QPushButton *m_testStartBeginningBtn = nullptr;
+    QPushButton *m_testStartCursorBtn = nullptr;
+    QPushButton *m_testStopBtn = nullptr;
+    QCheckBox *m_testNoFailCheck = nullptr;
+    QCheckBox *m_testAutoPlayCheck = nullptr;
+    QCheckBox *m_testFullscreenCheck = nullptr;
+    bool m_isTestFullscreenActive = false;
+    QLabel *m_testStatusLabel = nullptr;
+    QLabel *m_testMapInfoLabel = nullptr;
+    QLabel *m_testLastResultLabel = nullptr;
+    QLabel *m_testKeysHintLabel = nullptr;
 };
 
 #endif // BEATMAPEDITORWIDGET_H

@@ -1,7 +1,9 @@
 #include "settingswidget.h"
 #include "settingsmanager.h"
+#include "leaderboardmanager.h"
 #include "theme.h"
 #include "audiomanager.h"
+#include "covermanager.h"
 #include "calibrationdialog.h"
 
 #include <QVBoxLayout>
@@ -9,10 +11,17 @@
 #include <QGridLayout>
 #include <QScrollArea>
 #include <QKeyEvent>
-#include <QMessageBox>
 #include <QDialog>
 #include <QGraphicsDropShadowEffect>
 #include <QPainter>
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QToolTip>
+#include <QDesktopServices>
+#include <QUrl>
+#include <QDir>
+#include <QFile>
+#include <QCoreApplication>
 
 // ============================================================================
 // KeyBindButton Implementation
@@ -117,6 +126,10 @@ void KeyBindButton::updateButtonText()
 SettingsWidget::SettingsWidget(QWidget *parent)
     : QWidget(parent)
     , m_nickEdit(nullptr)
+    , m_secretKeyEdit(nullptr)
+    , m_copyKeyBtn(nullptr)
+    , m_restoreKeyBtn(nullptr)
+    , m_toggleKeyVisBtn(nullptr)
     , m_masterSlider(nullptr)
     , m_masterValLabel(nullptr)
     , m_musicSlider(nullptr)
@@ -130,6 +143,7 @@ SettingsWidget::SettingsWidget(QWidget *parent)
     , m_offsetSpinBox(nullptr)
     , m_autoCalibBtn(nullptr)
     , m_screenModeCombo(nullptr)
+    , m_hitAnimCheckBox(nullptr)
     , m_resetBtn(nullptr)
     , m_resetRecordsBtn(nullptr)
     , m_backBtn(nullptr)
@@ -248,11 +262,15 @@ void SettingsWidget::setupUi()
     {
         auto *playerContent = new QWidget(contentWidget);
         playerContent->setStyleSheet(QStringLiteral("border:none; background:transparent;"));
-        auto *layout = new QHBoxLayout(playerContent);
+        auto *layout = new QVBoxLayout(playerContent);
         layout->setContentsMargins(0, 0, 0, 0);
+        layout->setSpacing(12);
 
-        auto *label = new QLabel(QStringLiteral("Имя игрока (никнейм):"), playerContent);
-        label->setStyleSheet(QStringLiteral("font-size: 14px;"));
+        // Nickname Row
+        auto *nickRow = new QHBoxLayout();
+        auto *nickLabel = new QLabel(QStringLiteral("Имя игрока (никнейм):"), playerContent);
+        nickLabel->setStyleSheet(QStringLiteral("font-size: 14px;"));
+        nickLabel->setMinimumWidth(160);
 
         m_nickEdit = new QLineEdit(playerContent);
         m_nickEdit->setMaxLength(20);
@@ -266,8 +284,68 @@ void SettingsWidget::setupUi()
             }
         });
 
-        layout->addWidget(label);
-        layout->addWidget(m_nickEdit, 1);
+        nickRow->addWidget(nickLabel);
+        nickRow->addWidget(m_nickEdit, 1);
+        layout->addLayout(nickRow);
+
+        // Key Row
+        auto *keyRow = new QHBoxLayout();
+        keyRow->setSpacing(8);
+
+        auto *keyLabel = new QLabel(QStringLiteral("Ключ профиля (UUID):"), playerContent);
+        keyLabel->setStyleSheet(QStringLiteral("font-size: 14px;"));
+        keyLabel->setMinimumWidth(160);
+
+        m_secretKeyEdit = new QLineEdit(playerContent);
+        m_secretKeyEdit->setReadOnly(true);
+        m_secretKeyEdit->setEchoMode(QLineEdit::Password);
+        m_secretKeyEdit->setStyleSheet(Theme::lineEditStyle());
+        m_secretKeyEdit->setToolTip(QStringLiteral("Секретный UUID аккаунта для глобального рейтинга"));
+
+        m_toggleKeyVisBtn = new QPushButton(QStringLiteral("Показать"), playerContent);
+        m_toggleKeyVisBtn->setCursor(Qt::PointingHandCursor);
+        m_toggleKeyVisBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        m_toggleKeyVisBtn->setFixedHeight(36);
+        connect(m_toggleKeyVisBtn, &QPushButton::clicked, this, [this]() {
+            AudioManager::instance().playClickSound();
+            if (m_secretKeyEdit->echoMode() == QLineEdit::Password) {
+                m_secretKeyEdit->setEchoMode(QLineEdit::Normal);
+                m_toggleKeyVisBtn->setText(QStringLiteral("Скрыть"));
+            } else {
+                m_secretKeyEdit->setEchoMode(QLineEdit::Password);
+                m_toggleKeyVisBtn->setText(QStringLiteral("Показать"));
+            }
+        });
+
+        m_copyKeyBtn = new QPushButton(QStringLiteral("Скопировать"), playerContent);
+        m_copyKeyBtn->setCursor(Qt::PointingHandCursor);
+        m_copyKeyBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        m_copyKeyBtn->setFixedHeight(36);
+        connect(m_copyKeyBtn, &QPushButton::clicked, this, [this]() {
+            AudioManager::instance().playClickSound();
+            QGuiApplication::clipboard()->setText(SettingsManager::instance().userSecretKey());
+            QToolTip::showText(m_copyKeyBtn->mapToGlobal(QPoint(0, -30)), QStringLiteral("Ключ скопирован в буфер обмена"));
+        });
+
+        m_restoreKeyBtn = new QPushButton(QStringLiteral("Восстановить..."), playerContent);
+        m_restoreKeyBtn->setCursor(Qt::PointingHandCursor);
+        m_restoreKeyBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        m_restoreKeyBtn->setFixedHeight(36);
+        connect(m_restoreKeyBtn, &QPushButton::clicked, this, &SettingsWidget::handleRestoreKey);
+
+        keyRow->addWidget(keyLabel);
+        keyRow->addWidget(m_secretKeyEdit, 1);
+        keyRow->addWidget(m_toggleKeyVisBtn);
+        keyRow->addWidget(m_copyKeyBtn);
+        keyRow->addWidget(m_restoreKeyBtn);
+        layout->addLayout(keyRow);
+
+        // Hint label
+        auto *hintLabel = new QLabel(QStringLiteral("Уникальный UUID-ключ идентифицирует вас в глобальной таблице рекордов и не виден другим игрокам. Сохраните его, чтобы восстановить результаты на другом устройстве."), playerContent);
+        hintLabel->setStyleSheet(Theme::secondaryLabelStyle());
+        hintLabel->setWordWrap(true);
+        layout->addWidget(hintLabel);
+
         contentLayout->addWidget(createSection(QStringLiteral("Профиль игрока"), playerContent));
     }
 
@@ -359,7 +437,7 @@ void SettingsWidget::setupUi()
         vbox->setSpacing(12);
 
         auto *hbox = new QHBoxLayout();
-        auto *desc = new QLabel(QStringLiteral("Смещение задержки (Audio Offset):"), calibContent);
+        auto *desc = new QLabel(QStringLiteral("Смещение аудио:"), calibContent);
 
         m_offsetSpinBox = new QSpinBox(calibContent);
         m_offsetSpinBox->setRange(SettingsManager::MIN_AUDIO_OFFSET_MS, SettingsManager::MAX_AUDIO_OFFSET_MS);
@@ -403,7 +481,7 @@ void SettingsWidget::setupUi()
         hbox->addWidget(plus10Btn);
         hbox->addStretch(1);
 
-        m_autoCalibBtn = new QPushButton(QStringLiteral("Запустить автокалибровку задержки (10 ударов)"), calibContent);
+        m_autoCalibBtn = new QPushButton(QStringLiteral("Запустить автокалибровку задержки"), calibContent);
         m_autoCalibBtn->setCursor(Qt::PointingHandCursor);
         m_autoCalibBtn->setStyleSheet(Theme::primaryButtonStyle());
         connect(m_autoCalibBtn, &QPushButton::clicked, this, &SettingsWidget::startAutoCalibration);
@@ -414,13 +492,17 @@ void SettingsWidget::setupUi()
         contentLayout->addWidget(createSection(QStringLiteral("Синхронизация и калибровка"), calibContent));
     }
 
-    // 5. Video Section (2 режима: оконный и полноэкранный)
+    // 5. Video Section (2 режима: оконный и полноэкранный + анимация попаданий)
     {
         auto *videoContent = new QWidget(contentWidget);
         videoContent->setStyleSheet(QStringLiteral("border:none; background:transparent;"));
-        auto *layout = new QHBoxLayout(videoContent);
-        layout->setContentsMargins(0, 0, 0, 0);
-        layout->setSpacing(20);
+        auto *videoLayout = new QVBoxLayout(videoContent);
+        videoLayout->setContentsMargins(0, 0, 0, 0);
+        videoLayout->setSpacing(14);
+
+        auto *modeRow = new QHBoxLayout();
+        modeRow->setContentsMargins(0, 0, 0, 0);
+        modeRow->setSpacing(20);
 
         auto *label = new QLabel(QStringLiteral("Режим отображения:"), videoContent);
         label->setStyleSheet(QStringLiteral("font-size: 14px;"));
@@ -438,11 +520,148 @@ void SettingsWidget::setupUi()
             SettingsManager::instance().saveSettings();
         });
 
-        layout->addWidget(label);
-        layout->addWidget(m_screenModeCombo);
-        layout->addStretch(1);
+        modeRow->addWidget(label);
+        modeRow->addWidget(m_screenModeCombo);
+        modeRow->addStretch(1);
+        videoLayout->addLayout(modeRow);
+
+        m_hitAnimCheckBox = new QCheckBox(QStringLiteral("Анимация попадания по нотам"), videoContent);
+        m_hitAnimCheckBox->setStyleSheet(Theme::checkBoxStyle());
+        m_hitAnimCheckBox->setCursor(Qt::PointingHandCursor);
+        connect(m_hitAnimCheckBox, &QCheckBox::toggled, this, [](bool checked) {
+            AudioManager::instance().playClickSound();
+            SettingsManager::instance().setHitAnimationsEnabled(checked);
+        });
+        videoLayout->addWidget(m_hitAnimCheckBox);
 
         contentLayout->addWidget(createSection(QStringLiteral("Отображение экрана"), videoContent));
+    }
+
+    // 6. Custom Skins & Audio Assets Section
+    {
+        auto *assetsContent = new QWidget(contentWidget);
+        assetsContent->setStyleSheet(QStringLiteral("border:none; background:transparent;"));
+        auto *assetsLayout = new QHBoxLayout(assetsContent);
+        assetsLayout->setContentsMargins(0, 0, 0, 0);
+        assetsLayout->setSpacing(12);
+
+        auto *openAssetsBtn = new QPushButton(QStringLiteral("Открыть папку скинов и звуков"), assetsContent);
+        openAssetsBtn->setCursor(Qt::PointingHandCursor);
+        openAssetsBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        connect(openAssetsBtn, &QPushButton::clicked, this, []() {
+            AudioManager::instance().playClickSound();
+            const QString assetsDir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets");
+            QDir().mkpath(assetsDir);
+            QDesktopServices::openUrl(QUrl::fromLocalFile(assetsDir));
+        });
+
+        auto *extractDefaultsBtn = new QPushButton(QStringLiteral("↺"), assetsContent);
+        extractDefaultsBtn->setCursor(Qt::PointingHandCursor);
+        extractDefaultsBtn->setFixedSize(38, 38);
+        extractDefaultsBtn->setStyleSheet(Theme::secondaryButtonStyle());
+        extractDefaultsBtn->setToolTip(QStringLiteral("Извлечь стандартные файлы скинов, звуков и README.txt в папку assets"));
+        connect(extractDefaultsBtn, &QPushButton::clicked, this, [this]() {
+            if (!showConfirmStep(
+                    QStringLiteral("Извлечение стандартных ресурсов"),
+                    QStringLiteral("Эта кнопка скопирует в папку assets стандартные файлы нот, зоны нажатия, звуков и инструкцию README.txt из игры.\n\n"
+                                   "Если вы уже изменяли одноименные файлы в этой папке, они будут перезаписаны стандартными.\n"
+                                   "Продолжить?"),
+                    QStringLiteral("Да, извлечь"),
+                    1)) {
+                return;
+            }
+
+            const bool wasMusicPlaying = AudioManager::instance().isMusicPlaying();
+            AudioManager::instance().releaseExternalAudioLocks();
+
+            const QString assetsDir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets");
+            const QString audioDir = assetsDir + QStringLiteral("/audio");
+            QDir().mkpath(audioDir);
+
+            struct AssetEntry {
+                const char *qrcPath;
+                const char *relDestPath;
+            };
+            static const AssetEntry entries[] = {
+                { ":/assets/images/game_note.png",   "/game_note.png" },
+                { ":/assets/images/hit_target.png",  "/hit_target.png" },
+                { ":/assets/audio/hit.wav",          "/audio/hit.wav" },
+                { ":/assets/audio/miss.wav",         "/audio/miss.wav" },
+                { ":/assets/audio/combo_break.wav",  "/audio/combo_break.wav" },
+                { ":/assets/audio/fail.wav",         "/audio/fail.wav" },
+                { ":/assets/audio/clear.mp3",        "/audio/clear.mp3" },
+                { ":/assets/audio/menu_theme.mp3",   "/audio/menu_theme.mp3" }
+            };
+
+            QStringList failedFiles;
+            for (const auto &entry : entries) {
+                const QString src = QString::fromLatin1(entry.qrcPath);
+                const QString dst = assetsDir + QString::fromLatin1(entry.relDestPath);
+                if (QFile::exists(dst)) {
+                    QFile::setPermissions(dst, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                               QFileDevice::ReadUser  | QFileDevice::WriteUser);
+                    if (!QFile::remove(dst)) {
+                        failedFiles.append(QString::fromLatin1(entry.relDestPath));
+                        continue;
+                    }
+                }
+                if (QFile::copy(src, dst)) {
+                    QFile::setPermissions(dst, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
+                                               QFileDevice::ReadUser  | QFileDevice::WriteUser);
+                } else {
+                    failedFiles.append(QString::fromLatin1(entry.relDestPath));
+                }
+            }
+
+            const QString readmePath = assetsDir + QStringLiteral("/README.txt");
+            QFile readmeFile(readmePath);
+            if (readmeFile.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text)) {
+                const QByteArray readmeContent = QStringLiteral(
+                    "BeatKey — руководство по кастомизации скинов и звуков\n"
+                    "====================================================\n\n"
+                    "Файлы в этой папке заменяют стандартные ресурсы игры без пересборки.\n"
+                    "Если какого-то файла нет в папке, игра автоматически берет встроенный оригинал.\n\n"
+                    "1. Картинки игрового процесса (формат PNG, рекомендуемый размер до 240x240 px, для вытянутой ноты 128x240 px):\n"
+                    "   Любая картинка целиком вписывается в квадратную область с сохранением пропорций и прозрачности, без обрезки краев.\n"
+                    "   - game_note.png (или note.png)      — текстура ноты\n"
+                    "   - hit_target.png (или target.png)  — рамка зоны нажатия\n\n"
+                    "2. Звуки ударов и событий (папка audio/, строго формат WAV):\n"
+                    "   - audio/hit.wav          — звук попадания по ноте\n"
+                    "   - audio/miss.wav         — звук промаха\n"
+                    "   - audio/combo_break.wav  — звук потери комбо\n"
+                    "   - audio/fail.wav         — звук поражения\n\n"
+                    "3. Музыка и финал карты (папка audio/, форматы MP3, WAV или OGG):\n"
+                    "   - audio/clear.mp3          — звук прохождения карты\n"
+                    "   - audio/menu_theme.mp3     — фоновая музыка главного меню\n"
+                ).toUtf8();
+                readmeFile.write(readmeContent);
+                readmeFile.close();
+            }
+
+            AudioManager::instance().reloadAudioAssets();
+            if (wasMusicPlaying) {
+                AudioManager::instance().playMenuMusic();
+            }
+            if (!failedFiles.isEmpty()) {
+                CoverManager::showMediaErrorDialog(
+                    this,
+                    QStringLiteral("Частичное извлечение"),
+                    QStringLiteral("Не удалось перезаписать следующие файлы (возможно, они открыты в другой программе):\n%1")
+                        .arg(failedFiles.join(QStringLiteral("\n")))
+                );
+            } else {
+                showFinalInfo(
+                    QStringLiteral("Ресурсы извлечены"),
+                    QStringLiteral("Стандартные файлы скинов, звуков и README.txt сохранены в папку:\n%1").arg(assetsDir)
+                );
+            }
+        });
+
+        assetsLayout->addWidget(openAssetsBtn);
+        assetsLayout->addWidget(extractDefaultsBtn);
+        assetsLayout->addStretch(1);
+
+        contentLayout->addWidget(createSection(QStringLiteral("Скины и звуки"), assetsContent));
     }
 
     scrollArea->setWidget(contentWidget);
@@ -455,10 +674,7 @@ void SettingsWidget::setupUi()
     m_resetBtn = new QPushButton(QStringLiteral("Сбросить по умолчанию"), this);
     m_resetBtn->setCursor(Qt::PointingHandCursor);
     m_resetBtn->setStyleSheet(Theme::secondaryButtonStyle());
-    connect(m_resetBtn, &QPushButton::clicked, this, [this]() {
-        AudioManager::instance().playClickSound();
-        resetDefaults();
-    });
+    connect(m_resetBtn, &QPushButton::clicked, this, &SettingsWidget::resetDefaults);
 
     m_resetRecordsBtn = new QPushButton(QStringLiteral("Сбросить локальные рекорды"), this);
     m_resetRecordsBtn->setCursor(Qt::PointingHandCursor);
@@ -474,11 +690,15 @@ void SettingsWidget::setupUi()
 
 void SettingsWidget::loadFromSettingsManager()
 {
-    const auto &mgr = SettingsManager::instance();
+    auto &mgr = SettingsManager::instance();
+    mgr.ensureUserSecretKey();
 
     if (m_nickEdit) {
         const QSignalBlocker blocker(m_nickEdit);
         m_nickEdit->setText(mgr.nickname());
+    }
+    if (m_secretKeyEdit) {
+        m_secretKeyEdit->setText(mgr.userSecretKey());
     }
     if (m_masterSlider) {
         const QSignalBlocker blocker(m_masterSlider);
@@ -517,14 +737,18 @@ void SettingsWidget::loadFromSettingsManager()
         const QSignalBlocker blocker(m_screenModeCombo);
         m_screenModeCombo->setCurrentIndex(mgr.isFullscreen() ? 1 : 0);
     }
+    if (m_hitAnimCheckBox) {
+        const QSignalBlocker blocker(m_hitAnimCheckBox);
+        m_hitAnimCheckBox->setChecked(mgr.hitAnimationsEnabled());
+    }
 }
 
 void SettingsWidget::resetDefaults()
 {
-    auto reply = QMessageBox::question(this, QStringLiteral("Сброс настроек"),
-                                       QStringLiteral("Вы действительно хотите сбросить все параметры к значениям по умолчанию?"),
-                                       QMessageBox::Yes | QMessageBox::No);
-    if (reply == QMessageBox::Yes) {
+    if (showConfirmStep(QStringLiteral("Сброс настроек"),
+                        QStringLiteral("Вы действительно хотите сбросить\nвсе параметры к значениям по умолчанию?"),
+                        QStringLiteral("Да, сбросить"),
+                        1)) {
         SettingsManager::instance().resetToDefaults();
         loadFromSettingsManager();
     }
@@ -842,8 +1066,6 @@ void SettingsWidget::showFinalInfo(const QString &title, const QString &message)
 
 void SettingsWidget::handleResetRecords()
 {
-    AudioManager::instance().playClickSound();
-
     const QString warnTitle = QStringLiteral("Предупреждение");
 
     // 1. точно ли вы уверены?
@@ -917,6 +1139,111 @@ void SettingsWidget::handleResetRecords()
         return;
     }
 
+    LeaderboardManager::instance().clearLocalScores();
+
     // Финальное сообщение об очистке
     showFinalInfo(QStringLiteral("Сброс рекордов"), QStringLiteral("Все локальные рекорды очищены!"));
+}
+
+void SettingsWidget::handleRestoreKey()
+{
+    AudioManager::instance().playClickSound();
+
+    QDialog dialog(this);
+    dialog.setWindowFlags(Qt::Dialog | Qt::FramelessWindowHint);
+    dialog.setAttribute(Qt::WA_TranslucentBackground);
+
+    auto *outerLayout = new QVBoxLayout(&dialog);
+    outerLayout->setContentsMargins(0, 0, 0, 0);
+
+    auto *container = new QFrame(&dialog);
+    container->setObjectName(QStringLiteral("dialogContainer"));
+    container->setStyleSheet(Theme::dialogContainerStyle());
+    container->setFixedWidth(460);
+    outerLayout->addWidget(container);
+
+    auto *shadow = new QGraphicsDropShadowEffect(container);
+    shadow->setBlurRadius(24);
+    shadow->setColor(QColor(0, 0, 0, 180));
+    shadow->setOffset(0, 8);
+    container->setGraphicsEffect(shadow);
+
+    auto *innerLayout = new QVBoxLayout(container);
+    innerLayout->setContentsMargins(28, 24, 28, 24);
+    innerLayout->setSpacing(16);
+
+    auto *headerLayout = new QHBoxLayout();
+    auto *titleLabel = new QLabel(QStringLiteral("Восстановление профиля"), container);
+    titleLabel->setAlignment(Qt::AlignCenter);
+    titleLabel->setStyleSheet(Theme::dialogTitleStyle());
+    headerLayout->addWidget(titleLabel, 1);
+
+    auto *closeBtn = new QPushButton(QStringLiteral("✕"), container);
+    closeBtn->setCursor(Qt::PointingHandCursor);
+    closeBtn->setFixedSize(28, 28);
+    closeBtn->setStyleSheet(Theme::dialogCloseButtonStyle());
+    connect(closeBtn, &QPushButton::clicked, &dialog, [&dialog]() {
+        AudioManager::instance().playClickSound();
+        dialog.reject();
+    });
+    headerLayout->addWidget(closeBtn);
+    innerLayout->addLayout(headerLayout);
+
+    auto *msgLabel = new QLabel(QStringLiteral("Вставьте ваш секретный ключ профиля (UUID v4), чтобы восстановить привязку к вашим рекордам:"), container);
+    msgLabel->setAlignment(Qt::AlignCenter);
+    msgLabel->setWordWrap(true);
+    msgLabel->setStyleSheet(Theme::dialogMessageStyle());
+    innerLayout->addWidget(msgLabel);
+
+    auto *keyInput = new QLineEdit(container);
+    keyInput->setPlaceholderText(QStringLiteral("например: f47ac10b-58cc-4372-a567-0e02b2c3d479"));
+    keyInput->setStyleSheet(Theme::lineEditStyle());
+    keyInput->setMinimumHeight(38);
+    innerLayout->addWidget(keyInput);
+
+    auto *statusLabel = new QLabel(container);
+    statusLabel->setAlignment(Qt::AlignCenter);
+    statusLabel->setStyleSheet(Theme::statusLabelErrorStyle());
+    statusLabel->setVisible(false);
+    innerLayout->addWidget(statusLabel);
+
+    auto *btnLayout = new QHBoxLayout();
+    btnLayout->setSpacing(12);
+
+    auto *cancelBtn = new QPushButton(QStringLiteral("Отмена"), container);
+    cancelBtn->setCursor(Qt::PointingHandCursor);
+    cancelBtn->setStyleSheet(Theme::secondaryButtonStyle());
+    cancelBtn->setFixedHeight(38);
+    connect(cancelBtn, &QPushButton::clicked, &dialog, [&dialog]() {
+        AudioManager::instance().playClickSound();
+        dialog.reject();
+    });
+
+    auto *applyBtn = new QPushButton(QStringLiteral("Применить"), container);
+    applyBtn->setCursor(Qt::PointingHandCursor);
+    applyBtn->setStyleSheet(Theme::primaryButtonStyle());
+    applyBtn->setFixedHeight(38);
+    connect(applyBtn, &QPushButton::clicked, this, [&dialog, keyInput, statusLabel, this]() {
+        AudioManager::instance().playClickSound();
+        QString entered = keyInput->text().trimmed();
+        if (!SettingsManager::isValidUuid(entered)) {
+            statusLabel->setText(QStringLiteral("Некорректный формат UUID ключа"));
+            statusLabel->setVisible(true);
+            return;
+        }
+        SettingsManager::instance().setUserSecretKey(entered);
+        if (m_secretKeyEdit) {
+            m_secretKeyEdit->setText(SettingsManager::instance().userSecretKey());
+        }
+        dialog.accept();
+        showFinalInfo(QStringLiteral("Профиль обновлен"),
+                      QStringLiteral("Ключ профиля успешно обновлен. Ваши рекорды синхронизированы с данным идентификатором."));
+    });
+
+    btnLayout->addWidget(cancelBtn);
+    btnLayout->addWidget(applyBtn);
+    innerLayout->addLayout(btnLayout);
+
+    outerLayout->addWidget(container);
+    dialog.exec();
 }

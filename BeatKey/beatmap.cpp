@@ -4,11 +4,12 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QFileInfo>
+#include <QRegularExpression>
 #include <algorithm>
 
-// ============================================================================
+// ===========================================================================
 // NoteData Serialization
-// ============================================================================
+// ===========================================================================
 
 QJsonObject NoteData::toJson() const
 {
@@ -94,6 +95,12 @@ BeatmapGameplay BeatmapGameplay::fromJson(const QJsonObject &obj)
     BeatmapGameplay gp;
     gp.scrollSpeed = obj.value(QStringLiteral("scrollSpeed")).toDouble(1.0);
     gp.hpDrainRate = obj.value(QStringLiteral("hpDrainRate")).toDouble(1.0);
+    if (gp.scrollSpeed <= 0.0) {
+        gp.scrollSpeed = 1.0;
+    }
+    if (gp.hpDrainRate <= 0.0) {
+        gp.hpDrainRate = 1.0;
+    }
     return gp;
 }
 
@@ -116,8 +123,12 @@ QByteArray Beatmap::toJson(bool indented) const
     root[QStringLiteral("gameplay")] = gameplay.toJson();
 
     QJsonArray notesArray;
+    int lastTimeMs = -99999;
     for (const auto &note : notes) {
-        notesArray.append(note.toJson());
+        if (lastTimeMs < 0 || qAbs(note.timeMs - lastTimeMs) > 10) {
+            notesArray.append(note.toJson());
+            lastTimeMs = note.timeMs;
+        }
     }
     root[QStringLiteral("notes")] = notesArray;
 
@@ -203,6 +214,16 @@ Beatmap Beatmap::fromJson(const QByteArray &jsonData, QString *error)
         return a.timeMs < b.timeMs;
     });
 
+    // Удаление дубликатов нот с одинаковым временем
+    QVector<NoteData> deduplicatedNotes;
+    deduplicatedNotes.reserve(map.notes.size());
+    for (const auto &note : map.notes) {
+        if (deduplicatedNotes.isEmpty() || qAbs(note.timeMs - deduplicatedNotes.last().timeMs) > 10) {
+            deduplicatedNotes.append(note);
+        }
+    }
+    map.notes = deduplicatedNotes;
+
     map.isValid = true;
     return map;
 }
@@ -222,4 +243,42 @@ QString Beatmap::formattedDuration() const
     int min = totalSec / 60;
     int sec = totalSec % 60;
     return QStringLiteral("%1:%2").arg(min).arg(sec, 2, 10, QChar('0'));
+}
+
+static QString normalizeSearchText(QString text)
+{
+    text = text.toLower();
+    text.replace(QChar(0x0451), QChar(0x0435)); // е и ё считаются эквивалентными
+    return text;
+}
+
+bool Beatmap::matchesSearchQuery(const QString &query) const
+{
+    const QString trimmed = query.trimmed();
+    if (trimmed.isEmpty()) {
+        return true;
+    }
+
+    const QString canonicalDiff = meta.difficultyName.isEmpty()
+        ? BeatmapDifficulties::DEFAULT_DIFFICULTY
+        : BeatmapDifficulties::canonicalDifficulty(meta.difficultyName);
+
+    const QString haystack = normalizeSearchText(
+        meta.title + QLatin1Char(' ') +
+        meta.artist + QLatin1Char(' ') +
+        meta.mapper + QLatin1Char(' ') +
+        meta.difficultyName + QLatin1Char(' ') +
+        canonicalDiff
+    );
+
+    const QString normalizedQuery = normalizeSearchText(trimmed);
+    const QStringList tokens = normalizedQuery.split(
+        QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+
+    for (const QString &token : tokens) {
+        if (!haystack.contains(token)) {
+            return false;
+        }
+    }
+    return true;
 }

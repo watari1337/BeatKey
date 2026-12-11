@@ -24,7 +24,8 @@ namespace AudioPaths {
     inline const QString SFX_METRONOME   = QStringLiteral("qrc:/assets/audio/metronome.wav");
     inline const QString SFX_COUNTDOWN   = QStringLiteral("qrc:/assets/audio/countdown.wav");
     inline const QString SFX_FAIL        = QStringLiteral("qrc:/assets/audio/fail.wav");
-    inline const QString SFX_CLEAR       = QStringLiteral("qrc:/assets/audio/clear.wav");
+    inline const QString SFX_CLEAR       = QStringLiteral("qrc:/assets/audio/clear.mp3");
+    inline const QString SFX_INTRO       = QStringLiteral("qrc:/assets/audio/intro_jingle.mp3");
     inline const QString SFX_CLICK       = QStringLiteral("qrc:/assets/audio/button_click.wav");
     inline const QString SFX_HOVER       = QStringLiteral("qrc:/assets/audio/button_hover.wav");
 
@@ -54,6 +55,7 @@ public:
     void resumeMusic();
     void stopMusic();
     bool isMusicPlaying() const;
+    QString currentTrackSource() const { return m_currentTrackSource; }
 
     // ========================================================================
     // Rhythm Synchronization & Timing
@@ -73,8 +75,13 @@ public:
     void playCountdownSound();
     void playFailSound();
     void playClearSound();
+    void stopClearSound();
+    void playIntroJingle();
+    void stopIntroJingle();
     void playClickSound();
     void playHoverSound();
+    void releaseExternalAudioLocks();
+    void reloadAudioAssets();
 
     void cleanup();
 
@@ -108,10 +115,14 @@ private:
     QSoundEffect *m_sfxMetronome;
     QSoundEffect *m_sfxCountdown;
     QSoundEffect *m_sfxFail;
-    QSoundEffect *m_sfxClear;
+    QMediaPlayer *m_clearPlayer;
+    QAudioOutput *m_clearOutput;
+    QMediaPlayer *m_introPlayer;
+    QAudioOutput *m_introOutput;
     QSoundEffect *m_sfxClick;
     QSoundEffect *m_sfxHover;
     QElapsedTimer m_clickDebounceTimer;
+    QElapsedTimer m_hoverDebounceTimer;
 };
 
 #endif // AUDIOMANAGER_H
