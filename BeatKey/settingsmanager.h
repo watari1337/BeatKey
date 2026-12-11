@@ -46,6 +46,7 @@ public:
     static constexpr bool DEFAULT_HIT_ANIMATIONS_ENABLED = true;
 
     // Load / Save
+    static QString appDataDir();
     void loadSettings();
     void saveSettings();
     void resetToDefaults();

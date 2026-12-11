@@ -21,7 +21,7 @@
 
 QString SongSelectWidget::songsDirectory()
 {
-    QString path = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("songs"));
+    QString path = QDir(SettingsManager::appDataDir()).filePath(QStringLiteral("songs"));
     QDir dir(path);
     if (!dir.exists()) {
         dir.mkpath(QStringLiteral("."));
