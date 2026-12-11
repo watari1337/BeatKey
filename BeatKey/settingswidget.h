@@ -6,8 +6,9 @@
 #include <QSlider>
 #include <QLabel>
 #include <QPushButton>
-#include <QCheckBox>
 #include <QSpinBox>
+#include <QComboBox>
+#include <QCheckBox>
 
 /**
  * @brief KeyBindButton is an interactive button that captures key presses for binding controls.
@@ -51,20 +52,27 @@ public:
 
 public slots:
     void loadFromSettingsManager();
-    void applyAndSave();
     void resetDefaults();
     void startAutoCalibration();
 
 signals:
     void backRequested();
 
+protected:
+    void paintEvent(QPaintEvent *event) override;
+
 private:
     void setupUi();
+    void saveCurrentSettings();
     QWidget* createSection(const QString &titleText, QWidget *contentWidget);
     QSlider* createVolumeSlider(int initialVal, QLabel *valLabel);
 
     // Form controls
     QLineEdit *m_nickEdit;
+    QLineEdit *m_secretKeyEdit;
+    QPushButton *m_copyKeyBtn;
+    QPushButton *m_restoreKeyBtn;
+    QPushButton *m_toggleKeyVisBtn;
 
     QSlider *m_masterSlider;
     QLabel *m_masterValLabel;
@@ -75,17 +83,27 @@ private:
     QSlider *m_sfxSlider;
     QLabel *m_sfxValLabel;
 
+    QSlider *m_hitsoundSlider;
+    QLabel *m_hitsoundValLabel;
+
     KeyBindButton *m_primaryKeyBtn;
     KeyBindButton *m_secondaryKeyBtn;
 
     QSpinBox *m_offsetSpinBox;
     QPushButton *m_autoCalibBtn;
 
-    QCheckBox *m_fullscreenCheck;
+    QComboBox *m_screenModeCombo;
+    QCheckBox *m_hitAnimCheckBox;
 
-    QPushButton *m_saveBtn;
     QPushButton *m_resetBtn;
+    QPushButton *m_resetRecordsBtn;
     QPushButton *m_backBtn;
+
+    void handleResetRecords();
+    void handleRestoreKey();
+    bool showConfirmStep(const QString &title, const QString &message, const QString &confirmText = QStringLiteral("Да, продолжить"), int step = 1);
+    bool showInputStep(const QString &title, const QString &message, const QString &expectedText, bool caseSensitive = true, int step = 1);
+    void showFinalInfo(const QString &title, const QString &message);
 };
 
 #endif // SETTINGSWIDGET_H

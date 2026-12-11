@@ -1,5 +1,6 @@
 #include "leaderboardmanager.h"
 #include "firebaseconfig.h"
+#include "settingsmanager.h"
 
 #include <QFile>
 #include <QFileInfo>
@@ -8,16 +9,41 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QUrlQuery>
+#include <QDateTime>
 #include <QDebug>
 #include <algorithm>
+
+static QString formatNetworkError(QNetworkReply *reply)
+{
+    int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    if (httpStatus == 401 || httpStatus == 403) {
+        return QStringLiteral("Нет доступа к БД Firebase (%1). Проверьте Rules.").arg(httpStatus);
+    }
+    if (httpStatus == 404) {
+        return QStringLiteral("База Firebase не найдена (404). Проверьте URL.");
+    }
+    if (httpStatus == 400) {
+        return QStringLiteral("Ошибка запроса Firebase (400).");
+    }
+    if (httpStatus > 0) {
+        return QStringLiteral("Ошибка сервера Firebase (%1).").arg(httpStatus);
+    }
+    return QStringLiteral("Нет сети или ошибка SSL (%1).").arg(reply->errorString());
+}
+
+LeaderboardManager& LeaderboardManager::instance()
+{
+    static LeaderboardManager s_instance;
+    return s_instance;
+}
 
 LeaderboardManager::LeaderboardManager(QObject *parent)
     : QObject(parent)
     , m_networkManager(new QNetworkAccessManager(this))
-    , m_firebaseUrl(FirebaseConfig::DEFAULT_DATABASE_URL)
     , m_localScoresPath("local_scores.json")
     , m_timeoutMs(5000)
 {
+    setFirebaseUrl(FirebaseConfig::DEFAULT_DATABASE_URL);
 }
 
 LeaderboardManager::~LeaderboardManager()
@@ -26,8 +52,8 @@ LeaderboardManager::~LeaderboardManager()
 
 void LeaderboardManager::setFirebaseUrl(const QString &url)
 {
-    m_firebaseUrl = url;
-    if (m_firebaseUrl.endsWith('/')) {
+    m_firebaseUrl = url.trimmed();
+    while (m_firebaseUrl.endsWith('/')) {
         m_firebaseUrl.chop(1);
     }
 }
@@ -60,19 +86,19 @@ int LeaderboardManager::timeoutMs() const
 QUrl LeaderboardManager::makeMapUrl(const QString &mapHash) const
 {
     QString base = m_firebaseUrl;
-    if (base.endsWith('/')) {
+    while (base.endsWith('/')) {
         base.chop(1);
     }
     return QUrl(QString("%1/leaderboards/%2.json").arg(base, mapHash));
 }
 
-QUrl LeaderboardManager::makePlayerUrl(const QString &mapHash, const QString &nickname) const
+QUrl LeaderboardManager::makePlayerUrl(const QString &mapHash, const QString &playerId) const
 {
     QString base = m_firebaseUrl;
-    if (base.endsWith('/')) {
+    while (base.endsWith('/')) {
         base.chop(1);
     }
-    return QUrl(QString("%1/leaderboards/%2/%3.json").arg(base, mapHash, nickname));
+    return QUrl(QString("%1/leaderboards/%2/%3.json").arg(base, mapHash, playerId));
 }
 
 QNetworkRequest LeaderboardManager::makeRequest(const QUrl &url) const
@@ -85,13 +111,35 @@ QNetworkRequest LeaderboardManager::makeRequest(const QUrl &url) const
 
 void LeaderboardManager::fetchLeaderboard(const QString &mapHash, int limit)
 {
+    fetchGlobalLeaderboard(mapHash, limit, false);
+}
+
+void LeaderboardManager::fetchLocalLeaderboard(const QString &mapHash, int limit)
+{
+    QList<ScoreRecord> local = loadLocalScores(mapHash);
+    if (local.size() > limit) {
+        local = local.mid(0, limit);
+    }
+    emit leaderboardLoaded(mapHash, local, false);
+}
+
+void LeaderboardManager::fetchGlobalLeaderboard(const QString &mapHash, int limit, bool forceRefresh)
+{
+    qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (!forceRefresh && m_globalCache.contains(mapHash) && m_cacheTimestamps.contains(mapHash)) {
+        if (now - m_cacheTimestamps.value(mapHash) < CACHE_LIFETIME_MS) {
+            QList<ScoreRecord> cached = m_globalCache.value(mapHash);
+            if (cached.size() > limit) {
+                cached = cached.mid(0, limit);
+            }
+            emit leaderboardLoaded(mapHash, cached, true);
+            return;
+        }
+    }
+
     if (m_firebaseUrl.isEmpty() || m_firebaseUrl.contains("YOUR-FIREBASE-PROJECT")) {
         emit statusMessage("Firebase URL не настроен. Отображаются локальные результаты.");
-        QList<ScoreRecord> local = loadLocalScores(mapHash);
-        if (local.size() > limit) {
-            local = local.mid(0, limit);
-        }
-        emit leaderboardLoaded(mapHash, local, false);
+        fetchLocalLeaderboard(mapHash, limit);
         return;
     }
 
@@ -114,9 +162,22 @@ void LeaderboardManager::handleFetchFinished(QNetworkReply *reply, const QString
     reply->deleteLater();
 
     if (reply->error() != QNetworkReply::NoError) {
-        QString err = QString("Ошибка сети (%1): %2").arg(reply->error()).arg(reply->errorString());
-        emit networkError(err);
-        emit statusMessage("Сетевое подключение недоступно. Отображаются локальные результаты.");
+        int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        // Если Firebase отклонил ?orderBy="score" из-за отсутствующего индекса (.indexOn),
+        // повторяем запрос без query-параметров и сортируем на клиенте
+        if (httpStatus == 400 && reply->request().url().hasQuery()) {
+            QUrl plainUrl = makeMapUrl(mapHash);
+            QNetworkReply *retryReply = m_networkManager->get(makeRequest(plainUrl));
+            connect(retryReply, &QNetworkReply::finished, this, [this, retryReply, mapHash, limit]() {
+                handleFetchFinished(retryReply, mapHash, limit);
+            });
+            return;
+        }
+
+        QString friendlyErr = formatNetworkError(reply);
+        qWarning() << "LeaderboardManager fetch error:" << friendlyErr << reply->errorString();
+        emit networkError(friendlyErr);
+        emit statusMessage(friendlyErr);
 
         // Автономный откат к локальному хранилищу
         QList<ScoreRecord> localRecords = loadLocalScores(mapHash);
@@ -136,18 +197,26 @@ void LeaderboardManager::handleFetchFinished(QNetworkReply *reply, const QString
         for (auto it = root.begin(); it != root.end(); ++it) {
             if (it.value().isObject()) {
                 QJsonObject playerObj = it.value().toObject();
-                if (!playerObj.contains("nickname") || playerObj.value("nickname").toString().isEmpty()) {
-                    playerObj["nickname"] = it.key();
+                ScoreRecord rec = ScoreRecord::fromJson(playerObj);
+                if (rec.userId.isEmpty()) {
+                    rec.userId = it.key();
                 }
-                records.append(ScoreRecord::fromJson(playerObj));
+                if (rec.nickname.isEmpty()) {
+                    rec.nickname = it.key();
+                }
+                records.append(rec);
             }
         }
     }
 
     // Сортируем записи по убыванию очков (вверху лучший счет)
     std::sort(records.begin(), records.end(), [](const ScoreRecord &a, const ScoreRecord &b) {
-        return a.score > b.score;
+        if (a.score != b.score) return a.score > b.score;
+        return a.accuracy > b.accuracy;
     });
+
+    m_globalCache[mapHash] = records;
+    m_cacheTimestamps[mapHash] = QDateTime::currentMSecsSinceEpoch();
 
     if (records.size() > limit) {
         records = records.mid(0, limit);
@@ -158,22 +227,38 @@ void LeaderboardManager::handleFetchFinished(QNetworkReply *reply, const QString
 
 void LeaderboardManager::submitScore(const QString &mapHash, const ScoreRecord &newRecord)
 {
+    SettingsManager::instance().ensureUserSecretKey();
+
+    ScoreRecord finalRecord = newRecord;
+    finalRecord.userId = SettingsManager::instance().userId();
+    QString rawNick = finalRecord.nickname.isEmpty()
+                          ? SettingsManager::instance().nickname()
+                          : finalRecord.nickname;
+    finalRecord.nickname = SettingsManager::sanitizeNickname(rawNick);
+    finalRecord.score = qMax(0, finalRecord.score);
+    finalRecord.accuracy = qBound(0.0, finalRecord.accuracy, 100.0);
+    finalRecord.maxCombo = qMax(0, finalRecord.maxCombo);
+    finalRecord.count300 = qMax(0, finalRecord.count300);
+    finalRecord.count200 = qMax(0, finalRecord.count200);
+    finalRecord.count100 = qMax(0, finalRecord.count100);
+    finalRecord.countMiss = qMax(0, finalRecord.countMiss);
+
     // Всегда фиксируем результат в локальном кэше
-    saveLocalScore(mapHash, newRecord);
+    saveLocalScore(mapHash, finalRecord);
 
     if (m_firebaseUrl.isEmpty() || m_firebaseUrl.contains("YOUR-FIREBASE-PROJECT")) {
         emit statusMessage("Рекорд сохранен локально (Firebase URL не задан).");
-        emit scoreSubmitted(true, newRecord.score, false);
+        emit scoreSubmitted(true, finalRecord.score, false);
         return;
     }
 
-    // Шаг 1: проверяем текущую запись игрока в сети
-    QUrl checkUrl = makePlayerUrl(mapHash, newRecord.nickname);
+    // Шаг 1: проверяем текущую запись игрока в сети по его уникальному ID
+    QUrl checkUrl = makePlayerUrl(mapHash, finalRecord.userId);
     QNetworkRequest checkReq = makeRequest(checkUrl);
     QNetworkReply *checkReply = m_networkManager->get(checkReq);
 
-    connect(checkReply, &QNetworkReply::finished, this, [this, checkReply, mapHash, newRecord]() {
-        handleCheckBeforeSubmitFinished(checkReply, mapHash, newRecord);
+    connect(checkReply, &QNetworkReply::finished, this, [this, checkReply, mapHash, finalRecord]() {
+        handleCheckBeforeSubmitFinished(checkReply, mapHash, finalRecord);
     });
 }
 
@@ -182,9 +267,10 @@ void LeaderboardManager::handleCheckBeforeSubmitFinished(QNetworkReply *reply, c
     reply->deleteLater();
 
     if (reply->error() != QNetworkReply::NoError) {
-        QString err = QString("Не удалось проверить рейтинг в сети (%1): %2").arg(reply->error()).arg(reply->errorString());
-        emit networkError(err);
-        emit statusMessage("Сетевое подключение недоступно. Результат сохранен только локально.");
+        QString friendlyErr = formatNetworkError(reply);
+        qWarning() << "LeaderboardManager check error:" << friendlyErr << reply->errorString();
+        emit networkError(friendlyErr);
+        emit statusMessage(friendlyErr);
         emit scoreSubmitted(true, newRecord.score, false);
         return;
     }
@@ -206,8 +292,8 @@ void LeaderboardManager::handleCheckBeforeSubmitFinished(QNetworkReply *reply, c
         }
     }
 
-    // Рекорд побит либо новый игрок — отправляем перезапись через PUT
-    QUrl putUrl = makePlayerUrl(mapHash, newRecord.nickname);
+    // Рекорд побит либо новый игрок — отправляем перезапись через PUT по userId
+    QUrl putUrl = makePlayerUrl(mapHash, newRecord.userId);
     QNetworkRequest putReq = makeRequest(putUrl);
     QByteArray body = QJsonDocument(newRecord.toJson()).toJson(QJsonDocument::Compact);
 
@@ -219,17 +305,18 @@ void LeaderboardManager::handleCheckBeforeSubmitFinished(QNetworkReply *reply, c
 
 void LeaderboardManager::handleSubmitPutFinished(QNetworkReply *reply, const QString &mapHash, const ScoreRecord &newRecord)
 {
-    Q_UNUSED(mapHash);
     reply->deleteLater();
 
     if (reply->error() != QNetworkReply::NoError) {
-        QString err = QString("Ошибка сохранения в Firebase (%1): %2").arg(reply->error()).arg(reply->errorString());
-        emit networkError(err);
-        emit statusMessage("Сетевая ошибка при отправке. Результат зафиксирован локально.");
+        QString friendlyErr = formatNetworkError(reply);
+        qWarning() << "LeaderboardManager submit error:" << friendlyErr << reply->errorString();
+        emit networkError(friendlyErr);
+        emit statusMessage(friendlyErr);
         emit scoreSubmitted(true, newRecord.score, false);
         return;
     }
 
+    m_cacheTimestamps.remove(mapHash);
     emit statusMessage("Рекорд успешно зафиксирован в глобальной таблице лидеров!");
     emit scoreSubmitted(true, newRecord.score, true);
 }
@@ -288,7 +375,12 @@ bool LeaderboardManager::saveLocalScore(const QString &mapHash, const ScoreRecor
     for (const QJsonValue &val : mapArray) {
         if (val.isObject()) {
             QJsonObject obj = val.toObject();
-            if (obj.value("nickname").toString() == record.nickname) {
+            QString entryUserId = obj.value("userId").toString();
+            QString entryNick = obj.value("nickname").toString();
+            bool isSamePlayer = (!record.userId.isEmpty() && !entryUserId.isEmpty())
+                                ? (entryUserId == record.userId)
+                                : (entryNick == record.nickname);
+            if (isSamePlayer) {
                 playerFound = true;
                 int currentScore = obj.value("score").toInt();
                 if (record.score > currentScore) {
@@ -312,7 +404,8 @@ bool LeaderboardManager::saveLocalScore(const QString &mapHash, const ScoreRecor
         list.append(ScoreRecord::fromJson(v.toObject()));
     }
     std::sort(list.begin(), list.end(), [](const ScoreRecord &a, const ScoreRecord &b) {
-        return a.score > b.score;
+        if (a.score != b.score) return a.score > b.score;
+        return a.accuracy > b.accuracy;
     });
 
     QJsonArray sortedArray;
@@ -338,4 +431,21 @@ void LeaderboardManager::clearLocalScores()
     if (file.exists()) {
         file.remove();
     }
+}
+
+ScoreRecord LeaderboardManager::findUserRecord(const QList<ScoreRecord> &records, const QString &userId, const QString &nickname)
+{
+    for (const auto &r : records) {
+        if (!userId.isEmpty() && r.userId == userId) {
+            return r;
+        }
+    }
+    if (!nickname.isEmpty()) {
+        for (const auto &r : records) {
+            if (r.nickname == nickname) {
+                return r;
+            }
+        }
+    }
+    return ScoreRecord();
 }

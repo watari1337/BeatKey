@@ -5,6 +5,14 @@
 #include <QPushButton>
 #include <QLabel>
 #include <QPixmap>
+#include <QVector>
+
+class QVariantAnimation;
+class QResizeEvent;
+class MainMenuLogoWidget;
+class MainMenuButton;
+class AnimatedSubtitleWidget;
+class MenuScreenVeilOverlay;
 
 /**
  * @brief MainMenuWidget is the primary navigation hub of BeatKey.
@@ -23,24 +31,61 @@ public:
     explicit MainMenuWidget(QWidget *parent = nullptr);
     ~MainMenuWidget() override = default;
 
+    bool isIntroFlybyRunning() const;
+
 public slots:
     void refreshProfileInfo();
+    void playIntroAnimation();
+    void skipIntroAnimation();
+    void playReturnAnimation();
+    void toggleExitPrompt();
+    void closeExitPromptImmediate();
 
 signals:
     void playRequested();
     void editorRequested();
     void settingsRequested();
+    void introAnimationFinished();
+    void exitSequenceStarted();
     void exitRequested();
 
 protected:
+    void showEvent(QShowEvent *event) override;
     void paintEvent(QPaintEvent *event) override;
+    void resizeEvent(QResizeEvent *event) override;
 
 private:
     void setupUi();
-    QPushButton* createMenuButton(const QString &text, const QString &iconName = QString());
+    void applyEntranceProgress(qreal progress, bool isInitialIntro);
+    void openExitPrompt();
+    void cancelExitPrompt();
+    void beginExitSequence();
+    void applyExitDrawerProgress(qreal progress);
 
     QLabel *m_playerLabel;
     QPixmap m_backgroundPixmap;
+    QPixmap m_scaledBackground;
+    QSize m_scaledBgSize;
+    qreal m_scaledBgDpr = 0.0;
+    QPixmap m_logoPixmap;
+    MainMenuLogoWidget *m_logoWidget;
+    AnimatedSubtitleWidget *m_subtitleWidget;
+    QVector<MainMenuButton*> m_menuButtons;
+    MainMenuButton *m_exitBtn;
+    QWidget *m_exitDrawer;
+    MainMenuButton *m_confirmExitBtn;
+    MainMenuButton *m_cancelExitBtn;
+    MenuScreenVeilOverlay *m_veilOverlay;
+    QVariantAnimation *m_entranceAnim;
+    QVariantAnimation *m_exitDrawerAnim;
+    QVariantAnimation *m_exitFadeAnim;
+    bool m_hasPlayedIntro = false;
+    bool m_playingInitialIntro = false;
+    bool m_menuMusicStartedInIntro = false;
+    qreal m_entranceProgress = 0.0;
+    bool m_exitPromptOpen = false;
+    bool m_isExiting = false;
+    qreal m_exitDrawerProgress = 0.0;
 };
 
 #endif // MAINMENUWIDGET_H

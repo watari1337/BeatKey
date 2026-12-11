@@ -1,4 +1,4 @@
-QT       += core gui network widgets
+QT       += core core-private gui network widgets multimedia
 
 CONFIG += c++17
 
@@ -12,7 +12,24 @@ SOURCES += \
     settingsmanager.cpp \
     mainmenuwidget.cpp \
     settingswidget.cpp \
-    exitdialog.cpp
+    exitdialog.cpp \
+    theme.cpp \
+    audiomanager.cpp \
+    beatmap.cpp \
+    beatmapmanager.cpp \
+    songselectwidget.cpp \
+    newbeatmapdialog.cpp \
+    editorhubwidget.cpp \
+    audiowaveform.cpp \
+    editorcommands.cpp \
+    editorhelpdialog.cpp \
+    editortimelinecanvas.cpp \
+    beatmapeditorwidget.cpp \
+    savepromptdialog.cpp \
+    covermanager.cpp \
+    gameplaywidget.cpp \
+    resultswidget.cpp \
+    calibrationdialog.cpp
 
 HEADERS += \
     mainwindow.h \
@@ -22,7 +39,25 @@ HEADERS += \
     settingsmanager.h \
     mainmenuwidget.h \
     settingswidget.h \
-    exitdialog.h
+    exitdialog.h \
+    theme.h \
+    audiomanager.h \
+    beatmap.h \
+    beatmapmanager.h \
+    songselectwidget.h \
+    newbeatmapdialog.h \
+    editorhubwidget.h \
+    audiowaveform.h \
+    editorcommands.h \
+    editorhelpdialog.h \
+    editortimelinecanvas.h \
+    beatmapeditorwidget.h \
+    savepromptdialog.h \
+    covermanager.h \
+    gameresult.h \
+    gameplaywidget.h \
+    resultswidget.h \
+    calibrationdialog.h
 
 RESOURCES += \
     resources.qrc
