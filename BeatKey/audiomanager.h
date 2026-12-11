@@ -80,6 +80,7 @@ public:
     void stopIntroJingle();
     void playClickSound();
     void playHoverSound();
+    void releaseExternalAudioLocks();
     void reloadAudioAssets();
 
     void cleanup();

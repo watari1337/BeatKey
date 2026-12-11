@@ -111,7 +111,6 @@ static QSoundEffect* createSoundEffect(QObject *parent, const QString &sourcePat
 void AudioManager::initSoundEffects()
 {
     const QStringList wavExts = { QStringLiteral("wav") };
-    const QStringList mediaExts = { QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("ogg") };
 
     m_sfxHit         = createSoundEffect(this, resolveHybridAudioSource(QStringLiteral("hit"), wavExts, AudioPaths::SFX_HIT));
     m_sfxMiss        = createSoundEffect(this, resolveHybridAudioSource(QStringLiteral("miss"), wavExts, AudioPaths::SFX_MISS));
@@ -126,7 +125,14 @@ void AudioManager::initSoundEffects()
     m_clearPlayer = new QMediaPlayer(this);
     m_clearPlayer->setAudioOutput(m_clearOutput);
     m_clearPlayer->setLoops(QMediaPlayer::Once);
-    m_clearPlayer->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("clear"), mediaExts, AudioPaths::SFX_CLEAR)));
+    // Освобождаем файловый дескриптор сразу после окончания воспроизведения, чтобы пользователь
+    // мог в любой момент свободно заменить файл assets/audio/clear.mp3
+    connect(m_clearPlayer, &QMediaPlayer::mediaStatusChanged, this, [this](QMediaPlayer::MediaStatus status) {
+        if (status == QMediaPlayer::EndOfMedia) {
+            m_clearPlayer->stop();
+            m_clearPlayer->setSource(QUrl());
+        }
+    });
 
     m_introOutput = new QAudioOutput(this);
     m_introPlayer = new QMediaPlayer(this);
@@ -135,10 +141,19 @@ void AudioManager::initSoundEffects()
     m_introPlayer->setSource(QUrl(AudioPaths::SFX_INTRO));
 }
 
+void AudioManager::releaseExternalAudioLocks()
+{
+    stopClearSound();
+    stopMusic();
+    if (m_sfxHit)        m_sfxHit->setSource(QUrl());
+    if (m_sfxMiss)       m_sfxMiss->setSource(QUrl());
+    if (m_sfxComboBreak) m_sfxComboBreak->setSource(QUrl());
+    if (m_sfxFail)       m_sfxFail->setSource(QUrl());
+}
+
 void AudioManager::reloadAudioAssets()
 {
     const QStringList wavExts = { QStringLiteral("wav") };
-    const QStringList mediaExts = { QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("ogg") };
 
     if (m_sfxHit)        m_sfxHit->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("hit"), wavExts, AudioPaths::SFX_HIT)));
     if (m_sfxMiss)       m_sfxMiss->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("miss"), wavExts, AudioPaths::SFX_MISS)));
@@ -146,7 +161,7 @@ void AudioManager::reloadAudioAssets()
     if (m_sfxFail)       m_sfxFail->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("fail"), wavExts, AudioPaths::SFX_FAIL)));
     if (m_clearPlayer) {
         m_clearPlayer->stop();
-        m_clearPlayer->setSource(toMediaUrl(resolveHybridAudioSource(QStringLiteral("clear"), mediaExts, AudioPaths::SFX_CLEAR)));
+        m_clearPlayer->setSource(QUrl());
     }
     updateVolumes();
 }
@@ -303,10 +318,9 @@ void AudioManager::playClearSound()
     if (!m_clearPlayer) return;
     const QStringList mediaExts = { QStringLiteral("mp3"), QStringLiteral("wav"), QStringLiteral("ogg") };
     const QUrl targetUrl = toMediaUrl(resolveHybridAudioSource(QStringLiteral("clear"), mediaExts, AudioPaths::SFX_CLEAR));
-    if (m_clearPlayer->source() != targetUrl) {
-        m_clearPlayer->setSource(targetUrl);
-    }
     m_clearPlayer->stop();
+    m_clearPlayer->setSource(QUrl());
+    m_clearPlayer->setSource(targetUrl);
     m_clearPlayer->setPosition(0);
     m_clearPlayer->play();
 }
@@ -315,6 +329,7 @@ void AudioManager::stopClearSound()
 {
     if (m_clearPlayer) {
         m_clearPlayer->stop();
+        m_clearPlayer->setSource(QUrl());
     }
 }
 

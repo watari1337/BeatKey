@@ -3,6 +3,7 @@
 #include "leaderboardmanager.h"
 #include "theme.h"
 #include "audiomanager.h"
+#include "covermanager.h"
 #include "calibrationdialog.h"
 
 #include <QVBoxLayout>
@@ -570,6 +571,9 @@ void SettingsWidget::setupUi()
                 return;
             }
 
+            const bool wasMusicPlaying = AudioManager::instance().isMusicPlaying();
+            AudioManager::instance().releaseExternalAudioLocks();
+
             const QString assetsDir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets");
             const QString audioDir = assetsDir + QStringLiteral("/audio");
             QDir().mkpath(audioDir);
@@ -589,17 +593,23 @@ void SettingsWidget::setupUi()
                 { ":/assets/audio/menu_theme.mp3",   "/audio/menu_theme.mp3" }
             };
 
+            QStringList failedFiles;
             for (const auto &entry : entries) {
                 const QString src = QString::fromLatin1(entry.qrcPath);
                 const QString dst = assetsDir + QString::fromLatin1(entry.relDestPath);
                 if (QFile::exists(dst)) {
                     QFile::setPermissions(dst, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                                                QFileDevice::ReadUser  | QFileDevice::WriteUser);
-                    QFile::remove(dst);
+                    if (!QFile::remove(dst)) {
+                        failedFiles.append(QString::fromLatin1(entry.relDestPath));
+                        continue;
+                    }
                 }
                 if (QFile::copy(src, dst)) {
                     QFile::setPermissions(dst, QFileDevice::ReadOwner | QFileDevice::WriteOwner |
                                                QFileDevice::ReadUser  | QFileDevice::WriteUser);
+                } else {
+                    failedFiles.append(QString::fromLatin1(entry.relDestPath));
                 }
             }
 
@@ -611,7 +621,8 @@ void SettingsWidget::setupUi()
                     "====================================================\n\n"
                     "Файлы в этой папке заменяют стандартные ресурсы игры без пересборки.\n"
                     "Если какого-то файла нет в папке, игра автоматически берет встроенный оригинал.\n\n"
-                    "1. Картинки игрового процесса (формат PNG):\n"
+                    "1. Картинки игрового процесса (формат PNG, рекомендуемый размер до 240x240 px, для вытянутой ноты 128x240 px):\n"
+                    "   Любая картинка целиком вписывается в квадратную область с сохранением пропорций и прозрачности, без обрезки краев.\n"
                     "   - game_note.png (или note.png)      — текстура ноты\n"
                     "   - hit_target.png (или target.png)  — рамка зоны нажатия\n\n"
                     "2. Звуки ударов и событий (папка audio/, строго формат WAV):\n"
@@ -628,10 +639,22 @@ void SettingsWidget::setupUi()
             }
 
             AudioManager::instance().reloadAudioAssets();
-            showFinalInfo(
-                QStringLiteral("Ресурсы извлечены"),
-                QStringLiteral("Стандартные файлы скинов, звуков и README.txt сохранены в папку:\n%1").arg(assetsDir)
-            );
+            if (wasMusicPlaying) {
+                AudioManager::instance().playMenuMusic();
+            }
+            if (!failedFiles.isEmpty()) {
+                CoverManager::showMediaErrorDialog(
+                    this,
+                    QStringLiteral("Частичное извлечение"),
+                    QStringLiteral("Не удалось перезаписать следующие файлы (возможно, они открыты в другой программе):\n%1")
+                        .arg(failedFiles.join(QStringLiteral("\n")))
+                );
+            } else {
+                showFinalInfo(
+                    QStringLiteral("Ресурсы извлечены"),
+                    QStringLiteral("Стандартные файлы скинов, звуков и README.txt сохранены в папку:\n%1").arg(assetsDir)
+                );
+            }
         });
 
         assetsLayout->addWidget(openAssetsBtn);

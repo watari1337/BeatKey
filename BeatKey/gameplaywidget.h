@@ -171,8 +171,10 @@ private:
     // Спрайт ноты и рамки зоны нажатия
     QPixmap m_notePixmap;
     QPixmap m_scaledNotePixmap;
+    QSizeF m_noteRenderSize{NOTE_WIDTH, NOTE_HEIGHT};
     QPixmap m_hitTargetPixmap;
     QPixmap m_scaledHitTargetPixmap;
+    QSizeF m_hitTargetRenderSize{NOTE_WIDTH, NOTE_HEIGHT};
 
     // Визуальные настройки фона
     int m_bgDimPercent = 50;

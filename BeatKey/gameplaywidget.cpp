@@ -999,16 +999,22 @@ NoteRenderObject GameplayWidget::getNoteRenderObject(const NoteData &note,
     const qreal pixelsPerMs = BASE_PIXELS_PER_MS * scrollMult;
     const qreal x = hitLineX + (diffMs * pixelsPerMs);
 
+    const QSizeF renderSize = (!m_scaledNotePixmap.isNull() || !m_notePixmap.isNull())
+        ? m_noteRenderSize
+        : QSizeF(NOTE_WIDTH, NOTE_HEIGHT);
+    const qreal halfW = renderSize.width() / 2.0;
+    const qreal halfH = renderSize.height() / 2.0;
+
     // Ноты появляются строго за правым краем и исчезают только после выхода за левый край экрана
-    if (x - NOTE_WIDTH / 2.0 > width() + 40.0 || x + NOTE_WIDTH / 2.0 < -40.0) {
+    if (x - halfW > width() + 40.0 || x + halfW < -40.0) {
         obj.isVisible = false;
         return obj;
     }
 
-    obj.rect = QRectF(x - NOTE_WIDTH / 2.0,
-                      trackRect.center().y() - NOTE_HEIGHT / 2.0,
-                      NOTE_WIDTH,
-                      NOTE_HEIGHT);
+    obj.rect = QRectF(x - halfW,
+                      trackRect.center().y() - halfH,
+                      renderSize.width(),
+                      renderSize.height());
     obj.pixmap = m_scaledNotePixmap.isNull() ? m_notePixmap : m_scaledNotePixmap;
     obj.isVisible = true;
     obj.opacity = 1.0;
@@ -1128,9 +1134,30 @@ void GameplayWidget::spawnHitEffect(const QColor &color)
     m_hitEffects.append(fx);
 }
 
+static QPixmap scaleTextureFitSquare(const QPixmap &src, qreal maxLogicalSide, QSizeF &outRenderSize)
+{
+    if (src.isNull() || maxLogicalSide <= 0.0) {
+        outRenderSize = QSizeF();
+        return QPixmap();
+    }
+
+    const QSizeF srcSize(src.size());
+    const QSizeF fitted = srcSize.scaled(QSizeF(maxLogicalSide, maxLogicalSide), Qt::KeepAspectRatio);
+    outRenderSize = fitted;
+
+    // Рендерим текстуру в 4x от логического размера (для стандартных 32x60 это ровно 128x240)
+    const int targetW = qMax(1, qRound(fitted.width() * 4.0));
+    const int targetH = qMax(1, qRound(fitted.height() * 4.0));
+    if (src.width() == targetW && src.height() == targetH) {
+        return src;
+    }
+    return src.scaled(targetW, targetH, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+}
+
 void GameplayWidget::loadNoteTexture()
 {
     m_notePixmap = QPixmap();
+    m_noteRenderSize = QSizeF(NOTE_WIDTH, NOTE_HEIGHT);
 
     // Поиск пользовательского скина в каталогах assets/
     QString appDir = QCoreApplication::applicationDirPath();
@@ -1155,7 +1182,7 @@ void GameplayWidget::loadNoteTexture()
     }
 
     if (!m_notePixmap.isNull()) {
-        m_scaledNotePixmap = m_notePixmap.scaled(NOTE_WIDTH, NOTE_HEIGHT, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        m_scaledNotePixmap = scaleTextureFitSquare(m_notePixmap, NOTE_HEIGHT, m_noteRenderSize);
     } else {
         m_scaledNotePixmap = QPixmap();
     }
@@ -1164,6 +1191,7 @@ void GameplayWidget::loadNoteTexture()
 void GameplayWidget::loadHitTargetTexture()
 {
     m_hitTargetPixmap = QPixmap();
+    m_hitTargetRenderSize = QSizeF(NOTE_WIDTH, NOTE_HEIGHT);
 
     // Поиск пользовательского скина рамки зоны нажатия в каталогах assets/
     QString appDir = QCoreApplication::applicationDirPath();
@@ -1188,7 +1216,7 @@ void GameplayWidget::loadHitTargetTexture()
     }
 
     if (!m_hitTargetPixmap.isNull()) {
-        m_scaledHitTargetPixmap = m_hitTargetPixmap.scaled(NOTE_WIDTH, NOTE_HEIGHT, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        m_scaledHitTargetPixmap = scaleTextureFitSquare(m_hitTargetPixmap, NOTE_HEIGHT, m_hitTargetRenderSize);
     } else {
         m_scaledHitTargetPixmap = QPixmap();
     }
@@ -1614,10 +1642,13 @@ void GameplayWidget::paintEvent(QPaintEvent *event)
     const qreal pulseEase = (m_hitAnimationsEnabled && m_hitTargetPulse > 0.0)
         ? (1.0 - (1.0 - m_hitTargetPulse) * (1.0 - m_hitTargetPulse))
         : 0.0;
-    QRectF hitTargetRect(m_hitLineX - NOTE_WIDTH / 2.0,
-                         centerY - NOTE_HEIGHT / 2.0,
-                         NOTE_WIDTH,
-                         NOTE_HEIGHT);
+    const QSizeF targetSize = !m_scaledHitTargetPixmap.isNull()
+        ? m_hitTargetRenderSize
+        : QSizeF(NOTE_WIDTH, NOTE_HEIGHT);
+    QRectF hitTargetRect(m_hitLineX - targetSize.width() / 2.0,
+                         centerY - targetSize.height() / 2.0,
+                         targetSize.width(),
+                         targetSize.height());
 
     if (pulseEase > 0.0) {
         QColor fillGlow = m_hitPulseColor;
