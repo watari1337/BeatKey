@@ -550,7 +550,7 @@ void SettingsWidget::setupUi()
         openAssetsBtn->setStyleSheet(Theme::secondaryButtonStyle());
         connect(openAssetsBtn, &QPushButton::clicked, this, []() {
             AudioManager::instance().playClickSound();
-            const QString assetsDir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets");
+            const QString assetsDir = SettingsManager::appDataDir() + QStringLiteral("/assets");
             QDir().mkpath(assetsDir);
             QDesktopServices::openUrl(QUrl::fromLocalFile(assetsDir));
         });
@@ -574,7 +574,7 @@ void SettingsWidget::setupUi()
             const bool wasMusicPlaying = AudioManager::instance().isMusicPlaying();
             AudioManager::instance().releaseExternalAudioLocks();
 
-            const QString assetsDir = QCoreApplication::applicationDirPath() + QStringLiteral("/assets");
+            const QString assetsDir = SettingsManager::appDataDir() + QStringLiteral("/assets");
             const QString audioDir = assetsDir + QStringLiteral("/audio");
             QDir().mkpath(audioDir);
 

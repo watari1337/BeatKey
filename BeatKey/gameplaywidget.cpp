@@ -1160,7 +1160,7 @@ void GameplayWidget::loadNoteTexture()
     m_noteRenderSize = QSizeF(NOTE_WIDTH, NOTE_HEIGHT);
 
     // Поиск пользовательского скина в каталогах assets/
-    QString appDir = QCoreApplication::applicationDirPath();
+    QString appDir = SettingsManager::appDataDir();
     QStringList candidates = {
         appDir + QStringLiteral("/assets/game_note.png"),
         appDir + QStringLiteral("/assets/note.png"),
@@ -1194,7 +1194,7 @@ void GameplayWidget::loadHitTargetTexture()
     m_hitTargetRenderSize = QSizeF(NOTE_WIDTH, NOTE_HEIGHT);
 
     // Поиск пользовательского скина рамки зоны нажатия в каталогах assets/
-    QString appDir = QCoreApplication::applicationDirPath();
+    QString appDir = SettingsManager::appDataDir();
     QStringList candidates = {
         appDir + QStringLiteral("/assets/hit_target.png"),
         appDir + QStringLiteral("/assets/target.png"),

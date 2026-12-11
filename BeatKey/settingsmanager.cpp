@@ -1,6 +1,7 @@
 #include "settingsmanager.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QDebug>
 #include <QHash>
 #include <algorithm>
@@ -30,9 +31,24 @@ SettingsManager::SettingsManager(QObject *parent)
     , m_editorHitsoundsEnabled(true)
     , m_hitAnimationsEnabled(DEFAULT_HIT_ANIMATIONS_ENABLED)
 {
-    QString appDir = QCoreApplication::applicationDirPath();
+    QString appDir = appDataDir();
     m_configPath = appDir + QDir::separator() + QStringLiteral("settings.ini");
     loadSettings();
+}
+
+QString SettingsManager::appDataDir()
+{
+    const QString envRoot = qEnvironmentVariable("BEATKEY_ROOT");
+    if (!envRoot.isEmpty()) {
+        return envRoot;
+    }
+    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString dirName = QFileInfo(appDir).fileName();
+    if (dirName.compare(QStringLiteral("bin"), Qt::CaseInsensitive) == 0
+        || dirName.compare(QStringLiteral("runtime"), Qt::CaseInsensitive) == 0) {
+        return QFileInfo(appDir).absolutePath();
+    }
+    return appDir;
 }
 
 QString SettingsManager::configFilePath() const

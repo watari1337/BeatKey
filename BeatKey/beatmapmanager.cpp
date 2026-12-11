@@ -1,5 +1,6 @@
 #include "beatmapmanager.h"
 #include "covermanager.h"
+#include "settingsmanager.h"
 
 #include <QtCore/private/qzipreader_p.h>
 #include <QtCore/private/qzipwriter_p.h>
@@ -572,7 +573,7 @@ Beatmap BeatmapManager::loadFromFile(const QString &bkeyFilePath, QString *error
 
 QString BeatmapManager::generateUniqueBkeyPath(const QString &title) const
 {
-    QString songsDir = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("songs"));
+    QString songsDir = QDir(SettingsManager::appDataDir()).filePath(QStringLiteral("songs"));
     QDir().mkpath(songsDir);
 
     QString sanitized = title.trimmed();
