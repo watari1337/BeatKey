@@ -80,7 +80,7 @@ static QString resolveHybridAudioSource(const QString &baseName,
                                         const QStringList &extensions,
                                         const QString &qrcFallback)
 {
-    const QString appDir = QCoreApplication::applicationDirPath();
+    const QString appDir = SettingsManager::appDataDir();
     const QString curDir = QDir::currentPath();
     const QStringList subDirs = {
         appDir + QStringLiteral("/assets/audio/"),
